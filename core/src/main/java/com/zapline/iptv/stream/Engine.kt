@@ -41,10 +41,20 @@ class StreamEngine(
 ) {
     private val found = ConcurrentHashMap<String, SourceList>()
     private val links = ConcurrentHashMap<String, Pair<Playable, Long>>()
+    // The title page, "get ready ahead" and the player often ask for the same thing at once: share one request.
+    private val searching = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<SourceList>>()
+    private val fetching = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Playable>>()
+    private val shared = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val linkTtl = 3 * 3600_000L
 
     suspend fun sources(t: Target, refresh: Boolean = false): SourceList {
         if (!refresh) found[t.key]?.takeIf { System.currentTimeMillis() - it.fetchedAt < 15 * 60_000L }?.let { return it }
+        val running = searching[t.key]?.takeIf { it.isActive && !refresh }
+        val job = running ?: shared.async { search(t) }.also { searching[t.key] = it }
+        try { return job.await() } finally { if (job.isCompleted) searching.remove(t.key, job) }
+    }
+
+    private suspend fun search(t: Target): SourceList {
         val notes = ArrayList<String>()
         val list = addons()
         if (list.isEmpty()) throw NoSourcesConfigured()
@@ -78,9 +88,12 @@ class StreamEngine(
 
     suspend fun link(s: Source, t: Target, status: (String) -> Unit = {}): Playable {
         cachedLink(s, t)?.let { return it }
-        val p = torbox.resolve(s, t.season, t.ep, status = status)
-        links["${t.key}|${s.key}"] = p to System.currentTimeMillis()
-        return p
+        val k = "${t.key}|${s.key}"
+        // Already being fetched (e.g. "get ready ahead" when Play is pressed): wait for that one, don't add it twice.
+        val job = fetching[k]?.takeIf { it.isActive } ?: shared.async {
+            torbox.resolve(s, t.season, t.ep, status = status).also { links[k] = it to System.currentTimeMillis() }
+        }.also { fetching[k] = it }
+        try { return job.await() } finally { if (job.isCompleted) fetching.remove(k, job) }
     }
 
     fun forgetLink(s: Source, t: Target) { links.remove("${t.key}|${s.key}") }

@@ -38,7 +38,13 @@ class StreamActivity : ComponentActivity() {
         }
     }
 
+    private var lastPlay = 0L
+
     private fun play(list: List<PlayEntry>, index: Int, feed: Boolean) {
+        // A double tap shouldn't open the player twice (or fetch the same source twice).
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastPlay < 1500 || list.isEmpty()) return
+        lastPlay = now
         PlayQueue.set(list, index)
         PlayQueue.feed = feed
         startActivity(Intent(this, PlayerActivity::class.java))

@@ -21,8 +21,14 @@ data class Title(
     val rating: String? = null,
     val genres: List<String> = emptyList(),
     val description: String? = null,
+    val cast: List<String> = emptyList(),
+    val director: List<String> = emptyList(),
+    /** How popular it is right now (Cinemeta's measure), 0 when unknown. */
+    val popularity: Double = 0.0,
 ) {
     val isSeries get() = type == "series"
+    val yearNumber: Int? get() = year?.take(4)?.toIntOrNull()
+    val ratingNumber: Double? get() = rating?.toDoubleOrNull()
 }
 
 data class Episode(val season: Int, val episode: Int, val name: String, val overview: String?, val thumbnail: String?, val released: Long) {
@@ -98,7 +104,8 @@ class Cinemeta(private val http: OkHttpClient = TorBox.defaultClient, private va
             val id = o.str("imdb_id") ?: o.str("id") ?: return@mapNotNull null
             if (!id.startsWith("tt")) return@mapNotNull null
             Title(id, o.str("type") ?: type, o.str("name") ?: return@mapNotNull null, o.str("poster"), o.str("background"), o.str("logo"),
-                o.str("releaseInfo") ?: o.str("year"), o.str("imdbRating"), o.optJSONArray("genre").strings().ifEmpty { o.optJSONArray("genres").strings() }, o.str("description"))
+                o.str("releaseInfo") ?: o.str("year"), o.str("imdbRating"), o.optJSONArray("genre").strings().ifEmpty { o.optJSONArray("genres").strings() }, o.str("description"),
+                o.optJSONArray("cast").strings().take(6), o.optJSONArray("director").strings().take(3), o.optDouble("popularity", 0.0).takeIf { !it.isNaN() } ?: 0.0)
         }
 
         fun parseDetail(m: JSONObject, type: String): TitleDetail {
@@ -121,6 +128,33 @@ class Cinemeta(private val http: OkHttpClient = TorBox.defaultClient, private va
         }
 
         private fun parseDate(s: String): Long = try { java.time.Instant.parse(s).toEpochMilli() } catch (_: Exception) { 0L }
+    }
+}
+
+/**
+ * Search-as-you-type from IMDb's public suggestion service: fast, forgiving of half-typed words and typos, and
+ * ordered by popularity. Only films and series are kept (no people or games).
+ */
+class Suggest(private val http: OkHttpClient = TorBox.defaultClient, private val base: String = "https://v3.sg.media-imdb.com/suggestion/x") {
+    suspend fun titles(q: String): List<Title> = withContext(Dispatchers.IO) {
+        val query = q.trim().lowercase()
+        if (query.isEmpty()) return@withContext emptyList()
+        parse(JSONObject(httpGet(http, "$base/${enc(query)}.json")))
+    }
+
+    companion object {
+        fun parse(j: JSONObject): List<Title> {
+            val arr = j.optJSONArray("d") ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.str("id")?.takeIf { it.startsWith("tt") } ?: return@mapNotNull null
+                val type = when (o.str("qid")) { "movie", "tvMovie" -> "movie"; "tvSeries", "tvMiniSeries" -> "series"; else -> return@mapNotNull null }
+                // Smaller poster for lists: IMDb image URLs take a size before the extension.
+                val img = o.optJSONObject("i")?.str("imageUrl")?.replace("._V1_.jpg", "._V1_QL75_UX300_.jpg")
+                Title(id, type, o.str("l") ?: return@mapNotNull null, poster = img, year = o.optInt("y", 0).takeIf { it > 0 }?.toString(),
+                    cast = o.str("s")?.split(", ")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
+            }
+        }
     }
 }
 

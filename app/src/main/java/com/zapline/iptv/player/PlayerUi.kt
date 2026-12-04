@@ -1531,10 +1531,15 @@ private fun SettingsPanel(host: PlayerHost, actions: PlayerActions) {
         if (pane.hooked) pane.entry?.let { e ->
             SettingBlock("Source") {
                 val ex = com.zapline.iptv.player.PlaybackHooks.extras
+                if (pane.fetchingLink) Hint("Getting the source ready… choose another once it's playing.")
                 e.variants.forEachIndexed { i, c ->
-                    OptionRow(ex?.versionLabel(e, c) ?: c.name, i == pane.variantIndex) { pane.pickVersion(i); host.panel = Panel.NONE }
+                    val label = ex?.versionLabel(e, c) ?: "Source ${i + 1} (found when chosen)"
+                    OptionRow(label, i == pane.variantIndex) {
+                        // One switch at a time: each takes a few seconds while the debrid service gets the file.
+                        if (!pane.fetchingLink && i != pane.variantIndex) { pane.pickVersion(i); host.panel = Panel.NONE }
+                    }
                 }
-                Hint("Best first. If a source stutters or the sound is wrong, pick another; your place is kept.")
+                Hint("Best first. If one stutters or the sound is wrong, pick another: your place is kept. Switching takes a few seconds.")
             }
         }
         val video = pane.videoTracks()

@@ -266,6 +266,14 @@ class AddonAndSkipTest {
         assertEquals("FLUX", l[0].release.group)
     }
 
+    @Test fun readsImdbSuggestions() {
+        val j = JSONObject("""{"d":[{"i":{"imageUrl":"https://m.media-amazon.com/images/M/x._V1_.jpg"},"id":"tt0903747","l":"Breaking Bad","q":"TV series","qid":"tvSeries","s":"Bryan Cranston, Aaron Paul","y":2008},
+            {"id":"nm2647420","l":"Brea Grant"},{"id":"tt9243946","l":"El Camino","qid":"movie","y":2019},{"id":"tt1","l":"A Game","qid":"videoGame"}]}""")
+        val l = Suggest.parse(j)
+        assertEquals(listOf("Breaking Bad", "El Camino"), l.map { it.name })
+        assertEquals("series", l[0].type); assertEquals("2008", l[0].year); assertEquals("https://m.media-amazon.com/images/M/x._V1_QL75_UX300_.jpg", l[0].poster)
+    }
+
     @Test fun readsSkipTimes() {
         val s = SkipTimes.parseTheIntroDb(JSONObject("""{"tvdb_id":81189,"type":"tv","season":1,"episode":2,"intro":[{"start_ms":314499,"end_ms":331115}],"credits":[{"start_ms":2848491,"end_ms":null}]}"""))
         assertEquals(314499L..331115L, s.intro.first())
@@ -305,5 +313,52 @@ class LibraryTest {
         val s = Source("Show.S01E02.1080p.WEB-DL-NTb", kind = Source.Kind.TORRENT, hash = "h")
         lib.rememberRelease("tt2", s)
         assertTrue(lib.releaseBonus("tt2", Source("Show.S01E03.1080p.WEB-DL-NTb", kind = Source.Kind.TORRENT)) > lib.releaseBonus("tt2", Source("Show.S01E03.1080p.WEB-DL-OTHER", kind = Source.Kind.TORRENT)))
+    }
+}
+
+class RecommenderTest {
+    private fun t(id: String, type: String, genres: List<String>, cast: List<String> = emptyList(), dir: List<String> = emptyList(), rating: String = "7.5", year: String = "2020", pop: Double = 1.0) =
+        Title(id, type, id, year = year, rating = rating, genres = genres, cast = cast, director = dir, popularity = pop)
+
+    private val pool = listOf(
+        t("sf1", "movie", listOf("Sci-Fi", "Action"), listOf("Actor A"), listOf("Villeneuve")),
+        t("sf2", "movie", listOf("Sci-Fi", "Drama"), dir = listOf("Nolan")),
+        t("sf3", "movie", listOf("Sci-Fi", "Adventure"), listOf("Actor B")),
+        t("rom1", "movie", listOf("Romance", "Comedy"), pop = 9.0),
+        t("rom2", "movie", listOf("Romance", "Drama"), pop = 8.0),
+        t("hor1", "movie", listOf("Horror"), pop = 7.0),
+        t("seen", "movie", listOf("Sci-Fi", "Action")),
+    )
+
+    @Test fun learnsTasteAndSkipsSeen() = runBlocking {
+        val now = System.currentTimeMillis()
+        val hist = listOf(
+            Watched(t("seen", "movie", listOf("Sci-Fi", "Action"), listOf("Actor A"), listOf("Villeneuve")), null, null, null, 110 * 60_000L, 115 * 60_000L, now - 86_400_000L),
+            // Started a romcom a week ago and gave up after 5 minutes.
+            Watched(t("old", "movie", listOf("Romance", "Comedy")), null, null, null, 5 * 60_000L, 100 * 60_000L, now - 7 * 86_400_000L),
+        )
+        val r = Recommender({ _, _, _ -> pool }, { hist }, { emptyList() })
+        val p = r.profile(now)
+        assertTrue(p.genres["Sci-Fi"]!! > 0.5); assertTrue((p.genres["Romance"] ?: 0.0) < 0)
+        val recs = r.forYou(5)
+        assertTrue("seen ones are hidden", recs.none { it.id == "seen" })
+        assertEquals("sf1", recs.first().id)           // same genres, actor and director
+        assertTrue(recs.indexOfFirst { it.id.startsWith("rom") } > recs.indexOfFirst { it.id == "sf3" })
+    }
+
+    @Test fun coldStartIsPopular() = runBlocking {
+        val r = Recommender({ _, _, _ -> pool }, { emptyList() }, { emptyList() })
+        assertEquals("rom1", r.forYou(3).first().id)
+    }
+
+    @Test fun moreLikeThisAndVariety() = runBlocking {
+        val r = Recommender({ _, _, _ -> pool }, { emptyList() }, { emptyList() })
+        val seed = t("dune", "movie", listOf("Sci-Fi", "Adventure"), listOf("Actor B"), listOf("Villeneuve"))
+        val more = r.moreLike(seed, 4)
+        assertTrue(more.take(2).all { it.id.startsWith("sf") })
+        assertTrue(more.none { it.id == "dune" })
+        // Diversify: with a heavy penalty for sameness, a non-sci-fi title gets in early.
+        val div = r.diversify(pool.map { it to (if (it.genres.contains("Sci-Fi")) 1.0 else 0.6) }, 3, lambda = 0.3)
+        assertTrue(div.any { !it.genres.contains("Sci-Fi") })
     }
 }

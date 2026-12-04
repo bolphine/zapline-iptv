@@ -48,7 +48,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
 class StreamUiTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
@@ -141,8 +141,12 @@ class StreamUiTest {
 
         compose.onNodeWithText("Search").performClick()
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Breaking Bad")
+        // Suggestions as you type (from real titles), then the full results underneath.
+        waitFor("suggestions") { has("Bryan Cranston", substring = true) }
+        shot("04-suggest", 3000)
+        compose.onNodeWithText("Show all results").performClick()
         waitFor("search results") { has("2008 · Series") }
-        shot("04-search", 4000)
+        shot("04-search", 3000)
         compose.onNodeWithText("2008 · Series").performClick()
         waitFor("title page") { has("Play S01E01") || has("Resume S01E01") }
         waitFor("best pick") { has("ready", substring = true) || has("instant", substring = true) }

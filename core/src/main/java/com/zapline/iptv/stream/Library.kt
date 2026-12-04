@@ -34,10 +34,13 @@ class Library(private val kv: KeyValueStore) {
 
         fun titleJson(t: Title) = JSONObject().put("id", t.id).put("type", t.type).put("name", t.name).put("poster", t.poster).put("background", t.background)
             .put("logo", t.logo).put("year", t.year).put("rating", t.rating).put("genres", JSONArray(t.genres))
+            .put("cast", JSONArray(t.cast)).put("director", JSONArray(t.director))
         fun titleFrom(o: JSONObject) = Title(o.getString("id"), o.optString("type", "movie"), o.optString("name"), o.optString("poster").ifEmpty { null }.takeIf { it != "null" },
             o.optString("background").ifEmpty { null }.takeIf { it != "null" }, o.optString("logo").ifEmpty { null }.takeIf { it != "null" },
             o.optString("year").ifEmpty { null }.takeIf { it != "null" }, o.optString("rating").ifEmpty { null }.takeIf { it != "null" },
-            o.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList())
+            o.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            cast = o.optJSONArray("cast")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            director = o.optJSONArray("director")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList())
     }
 
     @Volatile private var cache: MutableList<Watched>? = null

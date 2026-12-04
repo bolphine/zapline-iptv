@@ -43,12 +43,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -160,7 +163,7 @@ private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit) {
 private fun HomeScreen(vm: StreamViewModel, nav: StreamNav) {
     val h by vm.home.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        val hero = h.rows.firstOrNull { it.title == "Popular films" }?.items?.firstOrNull { it.background != null }
+        val hero = (h.rows.firstOrNull { it.title == FOR_YOU } ?: h.rows.firstOrNull { it.title == "Popular films" })?.items?.firstOrNull { it.background != null }
         item(key = "hero") {
             if (hero != null) Hero(hero, onOpen = { vm.open(hero) }, onPlay = { vm.open(hero) })
             else Spacer(Modifier.statusBarsPadding().height(24.dp))
@@ -268,23 +271,47 @@ private fun left(u: UpNext): String {
 @Composable
 private fun SearchScreen(vm: StreamViewModel) {
     val q by vm.searchQuery.collectAsState()
-    val res by vm.searchResults.collectAsState()
-    val busy by vm.searching.collectAsState()
+    val st by vm.search.collectAsState()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Text("Search", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.headlineMedium)
-        Field(q, { vm.search(it) }, "Films and series", Modifier.padding(16.dp))
-        when {
-            q.isBlank() -> Notice("Find any film or series", null)
-            busy && res == null -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Palette.Tally) }
-            res?.isEmpty() == true -> Notice("Nothing found for \"$q\"", null)
-            else -> PosterGrid(res.orEmpty()) { vm.open(it) }
+        Field(q, { vm.search(it) }, "Films and series", Modifier.padding(16.dp), onSubmit = { vm.search(q, submit = true) })
+        Box(Modifier.weight(1f)) {
+            val results = st.results
+            when {
+                q.isBlank() -> Notice("Find any film or series", null)
+                results != null && results.isNotEmpty() -> PosterGrid(results) { vm.hideSuggestions(); vm.open(it) }
+                st.loading || (!st.done && !st.failed) -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Palette.Tally) }
+                st.failed -> Notice("Couldn't search right now. Check your connection.", "Try again") { vm.search(q, submit = true) }
+                else -> Notice("Nothing found for \"$q\"", null)
+            }
+            // Suggestions as you type, over the results.
+            if (st.showSuggestions && st.suggestions.isNotEmpty() && q.isNotBlank()) {
+                Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Night)
+                    .border(1.dp, Palette.LineSoft, RoundedCornerShape(16.dp)).padding(vertical = 6.dp)) {
+                    st.suggestions.forEach { t ->
+                        Row(Modifier.fillMaxWidth().clickable { vm.hideSuggestions(); vm.open(t) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(34.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(5.dp)).background(Palette.Dusk)) {
+                                AsyncImage(t.poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            }
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text(t.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOfNotNull(t.year, if (t.isSeries) "Series" else "Film", t.cast.take(2).joinToString(", ").ifEmpty { null }).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    Text("Show all results", Modifier.fillMaxWidth().clickable { vm.hideSuggestions() }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.labelLarge, color = Palette.TallyText)
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun PosterGrid(items: List<Title>, onClick: (Title) -> Unit) {
-    LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyVerticalGrid(GridCells.Adaptive(100.dp), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         items(items, key = { it.id }) { t -> Poster(t) { onClick(t) } }
     }
 }
@@ -363,12 +390,14 @@ private fun TitleScreen(vm: StreamViewModel, st: TitleState, nav: StreamNav) {
                         Text(listOfNotNull(t.year, t.rating?.let { "★ $it" }, d.runtimeMin?.let { "$it min" }, t.genres.take(3).joinToString(" · ").ifEmpty { null }).joinToString("   "),
                             Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelLarge, color = Palette.Muted)
                         PlayArea(vm, st, nav, onSources = { showSources = true })
-                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ActionButton(if (inList) "In watchlist" else "Watchlist", if (inList) Icons.Default.Check else Icons.Default.Add) { inList = vm.toggleWatchlist(t) }
-                            ActionButton("Sources", Icons.Default.Tune) { showSources = true }
-                            d.trailerYoutube?.let { yt -> ActionButton("Trailer", Icons.Outlined.Movie) { nav.openUrl("https://www.youtube.com/watch?v=$yt") } }
+                        // Equal-width icon buttons with labels underneath: they fit any phone width without squashing.
+                        Row(Modifier.padding(top = 14.dp).fillMaxWidth()) {
+                            IconAction(if (inList) Icons.Default.Check else Icons.Default.Add, if (inList) "In list" else "Watchlist", lit = inList) { inList = vm.toggleWatchlist(t) }
+                            IconAction(Icons.Default.Tune, "Sources") { showSources = true }
+                            DownloadButton(vm, st)
+                            d.trailerYoutube?.let { yt -> IconAction(Icons.Outlined.Movie, "Trailer") { nav.openUrl("https://www.youtube.com/watch?v=$yt") } }
                         }
-                        DownloadLine(vm, st)
+                        DownloadNote(vm, st)
                         t.description?.let { Text(it, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium, color = Palette.Muted) }
                         if (d.cast.isNotEmpty()) Text("With ${d.cast.take(4).joinToString(", ")}", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Faint)
                     }
@@ -384,6 +413,12 @@ private fun TitleScreen(vm: StreamViewModel, st: TitleState, nav: StreamNav) {
                         vm.pickEpisode(e)
                         nav.play(vm.queueFor(d, e), 0)
                     } }
+                }
+                if (st.moreLike.isNotEmpty()) item(key = "morelike") {
+                    RowHeader("More like this")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(st.moreLike, key = { it.id }) { m -> Poster(m, Modifier.width(110.dp)) { vm.open(m) } }
+                    }
                 }
             }
             Box(Modifier.statusBarsPadding().padding(8.dp).clip(CircleShape).background(Color(0x88000000)).clickable { vm.title.value = null }.padding(10.dp)) {
@@ -449,7 +484,7 @@ private fun EpisodeRow(vm: StreamViewModel, d: TitleDetail, e: Episode, selected
 }
 
 /** Every source, best first, in plain words. Picking one plays it (the rest stay as fallbacks). */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, onClose: () -> Unit) {
     val d = st.detail ?: return
@@ -461,7 +496,7 @@ private fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, on
                 Text("Sources" + (st.episode?.let { " · ${it.code}" } ?: ""), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 Box(Modifier.clip(CircleShape).clickable { vm.loadSources(refresh = true) }.padding(8.dp)) { Icon(Icons.Default.Refresh, "Search again", tint = Palette.Muted) }
             }
-            Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("All", "Instant", "4K", "1080p").forEach { f -> Chip(f, filter == f) { filter = f } }
             }
             val list = st.sources
@@ -523,26 +558,49 @@ private fun SourceRow(s: Source, best: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DownloadLine(vm: StreamViewModel, st: TitleState) {
-    val d = st.detail ?: return
-    if (d.title.isSeries && st.episode == null) return
+private fun downloadState(vm: StreamViewModel, st: TitleState): Triple<String, Downloads.State, Float>? {
+    val d = st.detail ?: return null
+    if (d.title.isSeries && st.episode == null) return null
     val key = Target(d, st.episode).key
-    val note by vm.downloadNote.collectAsState()
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(key) { while (true) { kotlinx.coroutines.delay(1500); tick++ } }
     @Suppress("UNUSED_EXPRESSION") tick
     val item = vm.downloads.find(key)
     val (state, frac) = item?.let { vm.downloads.state(it) } ?: (Downloads.State.NONE to 0f)
-    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        when (state) {
-            Downloads.State.DONE -> { ActionButton("Downloaded", Icons.Default.Check) {}; Text("  Plays offline", style = MaterialTheme.typography.bodySmall, color = Palette.Muted) }
-            Downloads.State.RUNNING -> { ActionButton("Downloading ${(frac * 100).toInt()}%", Icons.Default.Download) {}; Text("  Cancel", Modifier.clickable { vm.downloads.remove(key) }, style = MaterialTheme.typography.labelLarge, color = Palette.Muted) }
-            else -> {
-                ActionButton(if (state == Downloads.State.FAILED) "Download failed, retry" else "Download" + (st.episode?.let { " ${it.code}" } ?: ""), Icons.Default.Download) { vm.download() }
-                note?.takeIf { item == null }?.let { Text("  $it", style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 2) }
-            }
-        }
+    return Triple(key, state, frac)
+}
+
+@Composable
+private fun RowScope.DownloadButton(vm: StreamViewModel, st: TitleState) {
+    val (key, state, frac) = downloadState(vm, st) ?: return
+    when (state) {
+        Downloads.State.DONE -> IconAction(Icons.Default.DownloadDone, "Downloaded", lit = true) {}
+        Downloads.State.RUNNING -> IconAction(Icons.Default.Download, "${(frac * 100).toInt()}% · stop", lit = true) { vm.downloads.remove(key) }
+        Downloads.State.FAILED -> IconAction(Icons.Default.Download, "Retry") { vm.download() }
+        else -> IconAction(Icons.Default.Download, "Download") { vm.download() }
     }
+}
+
+@Composable
+private fun RowScope.IconAction(icon: ImageVector, label: String, lit: Boolean = false, onClick: () -> Unit) {
+    Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, label, Modifier.size(26.dp), tint = if (lit) Palette.Tally else Palette.Text)
+        Text(label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = if (lit) Palette.TallyText else Palette.Muted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun DownloadNote(vm: StreamViewModel, st: TitleState) {
+    val (_, state, _) = downloadState(vm, st) ?: return
+    val note by vm.downloadNote.collectAsState()
+    val text = when (state) {
+        Downloads.State.DONE -> "Downloaded: plays offline, from Library → Downloads too."
+        Downloads.State.NONE -> note
+        else -> null
+    } ?: return
+    Text(text, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 3)
 }
 
 // ================================================================== setup & settings
@@ -688,7 +746,7 @@ private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
     Text(text, Modifier.clip(RoundedCornerShape(18.dp)).background(if (on) Palette.TallyDim else Palette.Dusk)
         .border(1.dp, if (on) Palette.Tally.copy(alpha = 0.7f) else Color.Transparent, RoundedCornerShape(18.dp))
         .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.labelLarge, color = if (on) Palette.TallyText else Palette.Text)
+        style = MaterialTheme.typography.labelLarge, color = if (on) Palette.TallyText else Palette.Text, maxLines = 1, softWrap = false)
 }
 
 @Composable
@@ -707,17 +765,21 @@ private fun ActionButton(text: String, icon: ImageVector, accent: Boolean = fals
     Row(Modifier.clip(RoundedCornerShape(22.dp)).background(if (accent) Palette.Tally else Palette.Dusk).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(18.dp), tint = if (accent) Palette.OnTally else Palette.Text)
-        Text(text, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge, color = if (accent) Palette.OnTally else Palette.Text)
+        Text(text, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge, color = if (accent) Palette.OnTally else Palette.Text,
+            maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
-private fun Field(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, secret: Boolean = false, singleLine: Boolean = true) {
+private fun Field(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, secret: Boolean = false, singleLine: Boolean = true,
+                  onSubmit: (() -> Unit)? = null) {
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Dusk).padding(horizontal = 14.dp, vertical = 13.dp)) {
         if (value.isEmpty()) Text(placeholder, color = Palette.Faint, style = MaterialTheme.typography.bodyMedium)
         BasicTextField(value, onChange, singleLine = singleLine, minLines = if (singleLine) 1 else 3,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = Palette.Text), cursorBrush = SolidColor(Palette.Tally),
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None, modifier = Modifier.fillMaxWidth())
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = if (onSubmit != null) androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search) else androidx.compose.foundation.text.KeyboardOptions.Default,
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSubmit?.invoke() }))
     }
 }
 

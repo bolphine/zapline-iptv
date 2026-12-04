@@ -81,6 +81,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     private val hook: PlaybackHooks.Resolver? get() = PlaybackHooks.resolver?.takeIf { r -> channel?.url?.let { r.handles(it) } == true }
     val hooked: Boolean get() = hook != null
     private var scopeAlive = true
+    /** Fetching a source's link right now (switching takes a few seconds; the source list waits for it). */
+    var fetchingLink by mutableStateOf(false); private set
 
     // ---- resuming ----
     /** Where this file should have opened (ms), until it's confirmed it got there. */
@@ -186,7 +188,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         get() {
             val e = entry ?: return null
             if (e.variants.size < 2) return null
-            if (hooked) return "Source ${variantIndex + 1}/${e.variants.size}"
+            // Debrid sources take seconds to fetch: no one-tap cycling through them (pick one in Player settings → Source).
+            if (hooked) return null
             return "${ChannelNames.versionLabel(e.variants[variantIndex].name)} ${variantIndex + 1}/${e.variants.size}"
         }
 
@@ -492,6 +495,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         fun same() = index == atIndex && variantIndex == atVariant && entry === e
         resolved = null
         buffering = true
+        fetchingLink = true
         status = "Getting it ready…"
         player?.stop()
         resolveJob = scope.launch {
@@ -499,6 +503,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 val res = withContext(Dispatchers.IO) { r.resolve(e, original) { msg -> handler.post { if (same()) status = msg } } }
                 if (!same()) return@launch
                 resolved = res
+                fetchingLink = false
                 status = null
                 val ch = res.channel
                 castSink?.let { sink -> sink(e, ch, res.resumeMs); return@launch }
@@ -515,6 +520,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             } catch (ex: Exception) {
                 if (!same()) return@launch
                 buffering = false
+                fetchingLink = false
                 val n = e.variants.size
                 val msg = ex.message ?: "Couldn't get this version."
                 if (variantIndex + 1 < n) {

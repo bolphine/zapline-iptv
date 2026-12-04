@@ -14,6 +14,17 @@ import java.util.Calendar
 
 data class Row(val title: String, val items: List<Title>, val wide: Boolean = false)
 
+data class SearchState(
+    val query: String = "",
+    val suggestions: List<Title> = emptyList(),
+    val showSuggestions: Boolean = false,
+    val results: List<Title>? = null,
+    val loading: Boolean = false,
+    /** Every source answered for this query (so an empty result really means none). */
+    val done: Boolean = false,
+    val failed: Boolean = false,
+)
+
 data class HomeState(val upNext: List<UpNext> = emptyList(), val rows: List<Row> = emptyList(), val loading: Boolean = true, val error: String? = null)
 
 /** The title page: details, the chosen season/episode, and its sources. */
@@ -28,9 +39,13 @@ data class TitleState(
     val sources: SourceList? = null,
     val sourcesLoading: Boolean = false,
     val sourcesError: String? = null,
+    /** "More like this", worked out from this title and your taste. */
+    val moreLike: List<Title> = emptyList(),
     /** The top pick's link is ready, so Play starts at once. */
     val ready: Boolean = false,
 )
+
+const val FOR_YOU = "Recommended for you"
 
 class StreamViewModel(app: Application) : AndroidViewModel(app) {
     val settings = StreamSettings(app)
@@ -43,6 +58,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     val engine = StreamEngine(torbox, ::addons, { settings.rules(device) }, library)
     val hasSources = MutableStateFlow(settings.addons.isNotEmpty())
     val downloads = Downloads(app, settings)
+    val recommender = Recommender(cinemeta, library)
     val playback = StreamPlayback(engine, library, settings, downloads = downloads).also { it.install() }
     /** Message from the last download request ("Downloading to your phone…"). */
     val downloadNote = MutableStateFlow<String?>(null)
@@ -50,14 +66,15 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     val home = MutableStateFlow(HomeState())
     val title = MutableStateFlow<TitleState?>(null)
     val searchQuery = MutableStateFlow("")
-    val searchResults = MutableStateFlow<List<Title>?>(null)
-    val searching = MutableStateFlow(false)
+    val search = MutableStateFlow(SearchState())
+    private val suggest = Suggest()
     val account = MutableStateFlow<String?>(null)
     val accountError = MutableStateFlow<String?>(null)
     val hasKey = MutableStateFlow(settings.torboxKey.isNotBlank())
 
     private var titleJob: Job? = null
     private var searchJob: Job? = null
+    private var suggestJob: Job? = null
 
     init {
         loadHome()
@@ -125,6 +142,21 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         val watch = library.watchlist()
         val all = (if (watch.isNotEmpty()) listOf(Row("Your watchlist", watch)) else emptyList()) + rows
         home.value = HomeState(upNext(), all, loading = false, error = if (rows.isEmpty()) "Couldn't load the catalogue. Check your connection." else null)
+        loadRecommendations()
+    }
+
+    /** Personal rows: "Recommended for you" and "Because you watched…", slotted in after the watchlist. */
+    fun loadRecommendations() = viewModelScope.launch {
+        val forYou = runCatching { recommender.forYou(30) }.getOrDefault(emptyList())
+        val because = runCatching { recommender.becauseYouWatched(2) }.getOrDefault(emptyList())
+        val personal = buildList {
+            if (forYou.isNotEmpty() && !recommender.profile().empty) add(Row(FOR_YOU, forYou))
+            because.forEach { (seed, l) -> add(Row("Because you watched ${seed.name}", l)) }
+        }
+        if (personal.isEmpty()) return@launch
+        val rows = home.value.rows.filter { it.title != FOR_YOU && !it.title.startsWith("Because you watched ") }
+        val at = if (rows.firstOrNull()?.title == "Your watchlist") 1 else 0
+        home.value = home.value.copy(rows = rows.take(at) + personal + rows.drop(at))
     }
 
     /** Carry-on row, working out the next episode for finished shows. */
@@ -146,16 +178,52 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------------------------------ search
 
-    fun search(q: String) {
+    /**
+     * Typing: suggestions after a short pause (IMDb's search-as-you-type), full results a little later (the
+     * catalogue plus those suggestions). "Nothing found" is only said once both have answered for exactly what's
+     * typed; if either failed, it says so and offers to retry rather than claiming there's nothing.
+     */
+    fun search(q: String, submit: Boolean = false) {
         searchQuery.value = q
-        searchJob?.cancel()
-        if (q.isBlank()) { searchResults.value = null; searching.value = false; return }
-        searchJob = viewModelScope.launch {
-            delay(350)
-            searching.value = true
-            searchResults.value = runCatching { cinemeta.search(q.trim()) }.getOrDefault(emptyList())
-            searching.value = false
+        searchJob?.cancel(); suggestJob?.cancel()
+        val query = q.trim()
+        if (query.isEmpty()) { search.value = SearchState(); return }
+        search.value = search.value.copy(query = query, loading = true, failed = false, showSuggestions = !submit,
+            results = if (search.value.query == query) search.value.results else search.value.results.takeIf { !it.isNullOrEmpty() })
+        if (!submit) suggestJob = viewModelScope.launch {
+            delay(150)
+            val s = runCatching { suggest.titles(query) }.getOrNull() ?: return@launch
+            if (search.value.query == query) search.value = search.value.copy(suggestions = s.take(8))
         }
+        searchJob = viewModelScope.launch {
+            delay(if (submit) 0 else 450)
+            val sug = async { runCatching { suggest.titles(query) } }
+            val films = async { runCatching { cinemeta.catalog("movie", search = query) } }
+            val series = async { runCatching { cinemeta.catalog("series", search = query) } }
+            val rs = listOf(sug.await(), films.await(), series.await())
+            if (search.value.query != query) return@launch
+            val merged = mergeResults(query, rs[0].getOrDefault(emptyList()), rs[1].getOrDefault(emptyList()), rs[2].getOrDefault(emptyList()))
+            val anyFailed = rs.any { it.isFailure }
+            search.value = search.value.copy(results = merged, loading = false, failed = merged.isEmpty() && anyFailed, done = !anyFailed || merged.isNotEmpty())
+        }
+    }
+
+    fun hideSuggestions() { search.value = search.value.copy(showSuggestions = false) }
+
+    /** Catalogue results first where they exist (better artwork), IMDb's matches filling gaps; closest names first. */
+    private fun mergeResults(q: String, sug: List<Title>, films: List<Title>, series: List<Title>): List<Title> {
+        val byId = LinkedHashMap<String, Title>()
+        val cat = ArrayList<Title>()
+        for (i in 0 until maxOf(films.size, series.size)) { films.getOrNull(i)?.let(cat::add); series.getOrNull(i)?.let(cat::add) }
+        val catIds = cat.associateBy { it.id }
+        sug.forEach { s -> byId[s.id] = catIds[s.id] ?: s }       // IMDb's order is popularity-aware: keep it first
+        cat.forEach { byId.putIfAbsent(it.id, it) }
+        val qn = q.lowercase().replace(Regex("[^a-z0-9 ]"), "")
+        return byId.values.withIndex().sortedWith(compareBy({ (_, t) ->
+            val n = t.name.lowercase().replace(Regex("[^a-z0-9 ]"), "")
+            // Exact name first; otherwise keep IMDb's popularity-aware order, then the catalogue's.
+            if (n == qn) 0 else 1
+        }, { it.index })).map { it.value }
     }
 
     // ------------------------------------------------------------------------------------------ title page
@@ -171,6 +239,10 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
                 d.episodes.firstOrNull { it.season == season && it.episode == episode } ?: suggestedEpisode(d)
             } else null
             title.value = TitleState(type, id, d, season = ep?.season ?: d.seasons.firstOrNull(), episode = ep)
+            launch {
+                val more = runCatching { recommender.moreLike(d.title, 20) }.getOrDefault(emptyList())
+                if (title.value?.id == id) title.value = title.value?.copy(moreLike = more)
+            }
             if (d.title.isSeries && ep == null) return@launch
             loadSources()
         }
