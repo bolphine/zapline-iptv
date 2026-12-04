@@ -34,7 +34,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             tag="${GITHUB_REF_NAME}"
           else
-            ver=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+            ver=$(grep -oP 'val iptvVersion\s*=\s*"\K[^"]+' app/build.gradle.kts)
             tag="v${ver}"
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
@@ -83,7 +83,7 @@ jobs:
 
       - name: Tests
         if: steps.version.outputs.exists == 'false'
-        run: ./gradlew testDebugUnitTest --console=plain
+        run: ./gradlew testIptvDebugUnitTest --console=plain
 
       - name: Build signed APK
         if: steps.version.outputs.exists == 'false'
@@ -94,12 +94,12 @@ jobs:
           ZAPLINE_KEY_PASSWORD: ${{ secrets.ZAPLINE_KEY_PASSWORD }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          ./gradlew assembleRelease --console=plain
+          ./gradlew assembleIptvRelease --console=plain
           # Refuse to publish an APK signed with the debug key.
-          signer=$("$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | grep "certificate DN" | head -1)
+          signer=$("$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/iptv/release/app-iptv-release.apk | grep "certificate DN" | head -1)
           echo "$signer"
           case "$signer" in *"Android Debug"*) echo "Release APK is debug-signed; check the signing secrets" >&2; exit 1;; esac
-          cp app/build/outputs/apk/release/app-release.apk "Zapline-${TAG}.apk"
+          cp app/build/outputs/apk/iptv/release/app-iptv-release.apk "Zapline-${TAG}.apk"
 
       - name: Publish release
         if: steps.version.outputs.exists == 'false'

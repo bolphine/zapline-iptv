@@ -9,6 +9,8 @@ data class PlayEntry(val key: String, val name: String, val variants: List<Chann
 object PlayQueue {
     @Volatile var items: List<PlayEntry> = emptyList()
     @Volatile var index: Int = 0
+    /** Open the player as a swipeable feed (Zapline Stream's rows). Read once by the player. */
+    @Volatile var feed: Boolean = false
 
     fun set(list: List<PlayEntry>, i: Int) {
         items = list

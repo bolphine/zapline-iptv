@@ -1,0 +1,93 @@
+package com.zapline.iptv.stream
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
+
+/** The sources found for one film or episode, ranked. */
+data class SourceList(
+    val ranked: List<Picker.Ranked>,
+    /** Problems with individual providers ("Torrentio didn't answer"), shown quietly. */
+    val notes: List<String>,
+    val fetchedAt: Long = System.currentTimeMillis(),
+) {
+    val usable: List<Source> get() = ranked.filter { it.reason == null }.map { it.source }
+    val best: Source? get() = usable.firstOrNull()
+}
+
+/** What to play: a film, or one episode. */
+data class Target(val detail: TitleDetail, val episode: Episode?) {
+    val title get() = detail.title
+    val season get() = episode?.season
+    val ep get() = episode?.episode
+    val key get() = Library.key(title.id, season, ep)
+    val label get() = if (episode != null) "${title.name} · ${episode.code}" else title.name
+}
+
+/**
+ * Finds sources from TorBox and any added addons in parallel, ranks them, and gets the top pick's link ready
+ * ahead of time so pressing Play starts at once.
+ */
+class StreamEngine(
+    val torbox: TorBox,
+    private val addons: () -> List<StremioAddon>,
+    private val rules: () -> PickRules,
+    private val library: Library?,
+    private val usenet: () -> Boolean = { true },
+) {
+    private val found = ConcurrentHashMap<String, SourceList>()
+    private val links = ConcurrentHashMap<String, Pair<Playable, Long>>()
+    private val linkTtl = 3 * 3600_000L
+
+    suspend fun sources(t: Target, refresh: Boolean = false): SourceList {
+        if (!refresh) found[t.key]?.takeIf { System.currentTimeMillis() - it.fetchedAt < 15 * 60_000L }?.let { return it }
+        val notes = ArrayList<String>()
+        val all = coroutineScope {
+            val tb = async {
+                try { torbox.search(t.title.id, t.season, t.ep, usenet()) } catch (e: Exception) { synchronized(notes) { notes += "TorBox search: ${e.message}" }; emptyList() }
+            }
+            val ad = addons().map { a ->
+                async {
+                    withTimeoutOrNull(12_000) {
+                        try { a.streams(t.title.type, t.title.id, t.season, t.ep) } catch (e: Exception) { synchronized(notes) { notes += "${a.name}: ${e.message ?: "no answer"}" }; emptyList() }
+                    } ?: run { synchronized(notes) { notes += "${a.name} took too long" }; emptyList() }
+                }
+            }
+            tb.await() + ad.awaitAll().flatten()
+        }
+        // Torrents from addons don't say whether TorBox has them: ask.
+        val unknown = all.filter { it.kind == Source.Kind.TORRENT && it.cached == null && it.hash != null }.map { it.hash!! }
+        val cached = if (unknown.isEmpty()) emptySet() else try { torbox.cachedHashes(unknown) } catch (_: Exception) { emptySet() }
+        val marked = all.map { s -> if (s.cached == null && s.hash != null && unknown.isNotEmpty()) s.copy(cached = s.hash.lowercase() in cached) else s }
+        val r = rules()
+        val ranked = Picker.rank(marked, r, t.season, t.ep, t.detail.runtimeMin).let { list ->
+            val lib = library
+            if (lib == null || !t.title.isSeries) list
+            else list.map { it.copy(score = it.score + if (it.reason == null) lib.releaseBonus(t.title.id, it.source) else 0.0) }.sortedByDescending { it.score }
+        }
+        return SourceList(ranked, notes).also { found[t.key] = it }
+    }
+
+    /** Sources already found for [t], without searching. */
+    fun peek(t: Target): SourceList? = found[t.key]
+
+    fun cachedLink(s: Source, t: Target): Playable? = links["${t.key}|${s.key}"]?.takeIf { System.currentTimeMillis() - it.second < linkTtl }?.first
+
+    suspend fun link(s: Source, t: Target, status: (String) -> Unit = {}): Playable {
+        cachedLink(s, t)?.let { return it }
+        val p = torbox.resolve(s, t.season, t.ep, status = status)
+        links["${t.key}|${s.key}"] = p to System.currentTimeMillis()
+        return p
+    }
+
+    fun forgetLink(s: Source, t: Target) { links.remove("${t.key}|${s.key}") }
+
+    /** Gets the best instant source's link ready in the background. Never adds anything that would need downloading. */
+    suspend fun prepare(t: Target): Playable? {
+        val best = sources(t).best ?: return null
+        if (best.cached != true && !best.owned && best.kind != Source.Kind.DIRECT) return null
+        return try { link(best, t) } catch (_: Exception) { null }
+    }
+}

@@ -1,0 +1,59 @@
+package com.zapline.iptv.stream
+
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import com.zapline.iptv.player.PlayEntry
+import com.zapline.iptv.player.PlayQueue
+import com.zapline.iptv.player.PlayerActivity
+import com.zapline.iptv.ui.Palette
+import com.zapline.iptv.ui.ZaplineTheme
+import kotlinx.coroutines.launch
+
+class StreamActivity : ComponentActivity() {
+    private val vm: StreamViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
+        super.onCreate(savedInstanceState)
+        Palette.setAccent(androidx.compose.ui.graphics.Color(vm.settings.accent))
+        // The shared player reads its colour from the IPTV settings: keep it in step.
+        com.zapline.iptv.data.Prefs(this).accent = vm.settings.accent
+        setContent {
+            ZaplineTheme {
+                StreamRoot(vm, object : StreamNav {
+                    override fun play(list: List<PlayEntry>, index: Int, feed: Boolean) = this@StreamActivity.play(list, index, feed)
+                    override fun playRow(items: List<Title>, index: Int) {
+                        lifecycleScope.launch { val (q, i) = vm.rowQueue(items, index); if (q.isNotEmpty()) play(q, i, feed = true) }
+                    }
+                    override fun openUrl(url: String) { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} }
+                })
+            }
+        }
+    }
+
+    private fun play(list: List<PlayEntry>, index: Int, feed: Boolean) {
+        PlayQueue.set(list, index)
+        PlayQueue.feed = feed
+        startActivity(Intent(this, PlayerActivity::class.java))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.refreshUpNext()
+        // Back from the player: the title page shows the new progress.
+        vm.title.value = vm.title.value?.copy()
+    }
+}
+
+interface StreamNav {
+    fun play(list: List<PlayEntry>, index: Int, feed: Boolean = false)
+    fun playRow(items: List<Title>, index: Int)
+    fun openUrl(url: String)
+}

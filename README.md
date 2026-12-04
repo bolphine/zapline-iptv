@@ -79,3 +79,16 @@ Backups include your playlist logins, so keep them private.
 
 [GPL-3.0-or-later](LICENSE). You may use, modify and share Zapline, but anything you distribute that's based on it
 must also be released under the GPL with its source code.
+
+
+## Zapline Stream
+
+A second Android app built from the same code (`stream` flavour): films and series through a TorBox account.
+
+- TorBox's own search API finds torrents and Usenet posts by IMDb ID and says which are cached, so a TorBox API key is the only setup. Stremio addon links can be added for extra sources.
+- One Play button: the best instant source for this phone (resolution, HDR/Dolby Vision support, audio, language, file size against your connection), falling back to the next one automatically. All sources are listed in plain words.
+- Catalogue from Cinemeta, skip intro/recap/credits from TheIntroDB and IntroDB, subtitles from OpenSubtitles.
+- Shares Zapline's player: FFmpeg audio decoding (DTS, TrueHD, AC-3), audio sync saved per output device, casting, swipe-through feed, up-next.
+- Downloads for offline viewing.
+
+Build with `./gradlew assembleStreamRelease` (Zapline IPTV is `assembleIptvRelease`).

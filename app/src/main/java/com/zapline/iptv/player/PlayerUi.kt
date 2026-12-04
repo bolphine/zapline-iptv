@@ -155,13 +155,14 @@ fun PlayerRoot(host: PlayerHost, actions: PlayerActions) {
         Box(Modifier.fillMaxSize().blockTouches(host.panel != Panel.NONE)) {
             when {
                 host.pip -> VideoSurface(host.main, host, Modifier.fillMaxSize())
-                host.surf && host.main.isVod -> VerticalVodView(host, actions)
+                host.surf && host.main.isVod && !host.feed -> VerticalVodView(host, actions)
                 host.surf -> SurfMode(host, actions)
                 host.multi -> MultiView(host, portrait) { slot -> pickSlot = slot; host.panel = Panel.PICK_SECOND }
                 portrait -> PortraitPlayer(host, actions)
                 else -> FullscreenPlayer(host, actions)
             }
         }
+        if (!host.pip) StreamExtrasLayer(host)
         if (!host.pip) UpNextCard(host)
         if (!host.pip) CastingOverlay(host, actions)
         if (!host.pip) PanelHost(host, actions, portrait, pickSlot)
@@ -1020,6 +1021,9 @@ private fun SurfMode(host: PlayerHost, actions: PlayerActions) {
                     if (page == pane.index) ScorePill(host, Modifier.padding(bottom = 10.dp))
                     Text("${page + 1} of ${items.size}", style = MaterialTheme.typography.labelMedium, color = Palette.Tally)
                     Text(e.name, style = MaterialTheme.typography.headlineMedium, color = OnVideo, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (page == pane.index) (pane.status ?: if (pane.buffering) "Loading…" else null)?.let {
+                        Text(it, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, color = Palette.TallyText, maxLines = 2)
+                    }
                     if (cur != null) {
                         Text(cur.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleMedium, color = OnVideo, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1042,7 +1046,8 @@ private fun SurfMode(host: PlayerHost, actions: PlayerActions) {
             @Suppress("UNUSED_EXPRESSION") pane.tracksTick
             RailButton(Icons.Default.ClosedCaption, if (pane.subtitlesOn) "Subtitles off" else "Subtitles on", lit = pane.subtitlesOn) { pane.subtitlesDefault(!pane.subtitlesOn) }
             if (host.looksLikeFootball()) RailButton(Icons.Default.SportsSoccer, "Match stats") { host.panel = Panel.MATCH; actions.refreshMatches() }
-            RailButton(Icons.AutoMirrored.Filled.List, "Channel list") { host.panel = Panel.CHANNELS }
+            if (!host.feed) RailButton(Icons.AutoMirrored.Filled.List, "Channel list") { host.panel = Panel.CHANNELS }
+            if (host.feed) RailButton(Icons.Default.Settings, "Player settings") { host.panel = Panel.SETTINGS }
             RailButton(Icons.Default.Fullscreen, "Leave surf mode") { host.surf = false; host.controls = true }
         }
         IconButton(onClick = { host.surf = false; host.controls = true },
@@ -1050,7 +1055,7 @@ private fun SurfMode(host: PlayerHost, actions: PlayerActions) {
             Icon(Icons.Default.Close, "Close surf mode", tint = OnVideo)
         }
         AnimatedVisibility(hint, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 18.dp)) {
-            Text("Swipe up for the next channel", Modifier.clip(RoundedCornerShape(16.dp)).background(Scrim).padding(horizontal = 14.dp, vertical = 8.dp),
+            Text(if (host.feed) "Swipe up for the next one" else "Swipe up for the next channel", Modifier.clip(RoundedCornerShape(16.dp)).background(Scrim).padding(horizontal = 14.dp, vertical = 8.dp),
                 color = OnVideo, style = MaterialTheme.typography.labelLarge)
         }
         pane.error?.let {
@@ -1383,6 +1388,16 @@ private fun SettingsPanel(host: PlayerHost, actions: PlayerActions) {
             if (audio.size <= 1) Hint(audio.firstOrNull()?.let { "${it.label}. This stream has one audio track." } ?: "Waiting for the stream…")
             else audio.forEach { t -> OptionRow(t.label, t.selected) { pane.selectAudio(t) } }
         }
+        AudioSyncBlock()
+        if (pane.hooked) pane.entry?.let { e ->
+            SettingBlock("Source") {
+                val ex = com.zapline.iptv.player.PlaybackHooks.extras
+                e.variants.forEachIndexed { i, c ->
+                    OptionRow(ex?.versionLabel(e, c) ?: c.name, i == pane.variantIndex) { pane.pickVersion(i); host.panel = Panel.NONE }
+                }
+                Hint("Best first. If a source stutters or the sound is wrong, pick another; your place is kept.")
+            }
+        }
         val video = pane.videoTracks()
         if (video.size > 1) SettingBlock("Quality") {
             OptionRow("Automatic", pane.videoAuto) { pane.selectVideo(null) }
@@ -1635,3 +1650,74 @@ private fun GameRow(m: Sports.Match, onClick: () -> Unit) {
     }
 }
 
+
+
+// ================================================================== audio sync, skips (shared)
+
+/** Moves the sound against the picture; remembered for this output (speaker, headphones, each Bluetooth device). */
+@Composable
+private fun AudioSyncBlock() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { AudioSync.refresh(ctx) }
+    SettingBlock("Audio sync") {
+        val d = AudioSync.delayMs
+        Text(when {
+            d == 0 -> "In sync (no adjustment) on ${AudioSync.routeName}"
+            d > 0 -> "Sound ${d} ms later on ${AudioSync.routeName}"
+            else -> "Sound ${-d} ms earlier on ${AudioSync.routeName}"
+        }, style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("−100") { AudioSync.set(ctx, d - 100) }
+            Pill("−25") { AudioSync.set(ctx, d - 25) }
+            Pill("+25") { AudioSync.set(ctx, d + 25) }
+            Pill("+100") { AudioSync.set(ctx, d + 100) }
+            if (d != 0) Pill("Reset") { AudioSync.set(ctx, 0) }
+        }
+        Hint("Voices before lips move: press +. Voices after: press −. Saved for ${AudioSync.routeName}, so it's applied again next time you use it.")
+    }
+}
+
+/**
+ * Skip intro / recap / credits buttons, the next episode offered when the credits start, and the next episode
+ * fetched ahead of time. Only shows for libraries that provide skip times (Zapline Stream).
+ */
+@Composable
+private fun StreamExtrasLayer(host: PlayerHost) {
+    val ex = PlaybackHooks.extras ?: return
+    val pane = host.main
+    val entry = pane.entry ?: return
+    var pos by remember { mutableStateOf(0L to 0L) }
+    LaunchedEffect(entry.key) {
+        var offered = false; var prepared = false
+        val autoSkipped = HashSet<Long>()
+        while (true) {
+            val p = pane.player
+            if (p != null && p.duration > 0) {
+                val now = p.currentPosition; val dur = p.duration
+                pos = now to dur
+                val next = pane.items.getOrNull(pane.index + 1)
+                if (!prepared && next != null && now > dur * 0.75) { prepared = true; PlaybackHooks.resolver?.prepare(next) }
+                val upAt = ex.upNextAt(entry, dur)
+                if (!offered && next != null && upAt != null && now >= upAt && now < dur - 1500 && host.upNextAt == 0L && !host.casting) { offered = true; host.startUpNext() }
+                if (ex.autoSkip) ex.skipAt(entry, now, dur)?.let { s ->
+                    if (!s.label.contains("credits", true) && autoSkipped.add(s.startMs) && p.isPlaying) { p.seekTo(s.endMs); pane.status = "Skipped ${s.label.removePrefix("Skip ").lowercase()}" }
+                }
+            }
+            delay(500)
+        }
+    }
+    val skip = ex.skipAt(entry, pos.first, pos.second) ?: return
+    if (host.upNextAt != 0L || host.panel != Panel.NONE) return
+    if (ex.autoSkip && !skip.label.contains("credits", true)) return
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 90.dp), contentAlignment = Alignment.BottomEnd) {
+        Row(
+            Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xEEFFFFFF)).clickable {
+                pane.player?.seekTo(skip.endMs.coerceAtMost((pane.player?.duration ?: skip.endMs) - 500))
+            }.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.SkipNext, null, tint = Color.Black)
+            Text(skip.label, Modifier.padding(start = 6.dp), color = Color.Black, style = MaterialTheme.typography.titleSmall)
+        }
+    }
+}

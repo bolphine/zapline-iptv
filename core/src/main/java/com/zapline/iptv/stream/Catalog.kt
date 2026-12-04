@@ -1,0 +1,265 @@
+package com.zapline.iptv.stream
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+/** A film or series in a list. */
+data class Title(
+    val id: String,               // IMDb id
+    val type: String,             // "movie" or "series"
+    val name: String,
+    val poster: String? = null,
+    val background: String? = null,
+    val logo: String? = null,
+    val year: String? = null,
+    val rating: String? = null,
+    val genres: List<String> = emptyList(),
+    val description: String? = null,
+) {
+    val isSeries get() = type == "series"
+}
+
+data class Episode(val season: Int, val episode: Int, val name: String, val overview: String?, val thumbnail: String?, val released: Long) {
+    val code get() = "S%02dE%02d".format(season, episode)
+}
+
+/** Everything on a title's page. */
+data class TitleDetail(
+    val title: Title,
+    val runtimeMin: Int?,
+    val cast: List<String>,
+    val director: List<String>,
+    val episodes: List<Episode>,
+    val trailerYoutube: String?,
+    val tmdbId: Int?,
+    val tvdbId: Int?,
+) {
+    val seasons: List<Int> get() = episodes.map { it.season }.distinct().sorted().let { s -> s.filter { it > 0 } + s.filter { it == 0 } }
+    fun next(after: Episode): Episode? = episodes.filter { it.season > 0 }.sortedWith(compareBy({ it.season }, { it.episode }))
+        .firstOrNull { it.season > after.season || (it.season == after.season && it.episode > after.episode) }
+}
+
+private fun httpGet(http: OkHttpClient, url: String): String =
+    http.newCall(Request.Builder().url(url).header("User-Agent", "ZaplineStream/1.0").build()).execute().use { r ->
+        if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
+        r.body?.string().orEmpty()
+    }
+
+private fun JSONObject.str(k: String) = optString(k).takeIf { it.isNotBlank() && it != "null" }
+private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it).takeIf { s -> s.isNotBlank() } }
+private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+/** Stremio's public catalogue: popular lists, search, and full details with episodes. No key needed. */
+class Cinemeta(private val http: OkHttpClient = TorBox.defaultClient, private val base: String = "https://v3-cinemeta.strem.io") {
+    private val metaCache = ConcurrentHashMap<String, TitleDetail>()
+
+    /** [list]: "top" (popular), "imdbRating" (best rated), "year". */
+    suspend fun catalog(type: String, list: String = "top", genre: String? = null, skip: Int = 0, search: String? = null): List<Title> = withContext(Dispatchers.IO) {
+        val extras = listOfNotNull(search?.let { "search=${enc(it)}" }, genre?.let { "genre=${enc(it)}" }, skip.takeIf { it > 0 }?.let { "skip=$it" })
+        val url = "$base/catalog/$type/$list" + (if (extras.isEmpty()) "" else "/" + extras.joinToString("&")) + ".json"
+        parseMetas(JSONObject(httpGet(http, url)).optJSONArray("metas"), type)
+    }
+
+    suspend fun search(q: String): List<Title> {
+        val films = runCatching { catalog("movie", search = q) }.getOrDefault(emptyList())
+        val series = runCatching { catalog("series", search = q) }.getOrDefault(emptyList())
+        // Interleave so the best match of each kind shows near the top.
+        val out = ArrayList<Title>()
+        for (i in 0 until maxOf(films.size, series.size)) { films.getOrNull(i)?.let(out::add); series.getOrNull(i)?.let(out::add) }
+        // Then the closest names first: "Breaking Bad" before "El Camino: A Breaking Bad Movie".
+        val qn = norm(q)
+        return out.withIndex().sortedWith(compareBy({ (_, t) ->
+            val n = norm(t.name)
+            when { n == qn -> 0; n.startsWith(qn) -> 1; n.contains(qn) -> 2; else -> 3 }
+        }, { it.index })).map { it.value }
+    }
+
+    private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9 ]"), "").replace(Regex("\\s+"), " ").trim()
+
+    suspend fun detail(type: String, id: String): TitleDetail {
+        metaCache[id]?.let { return it }
+        val d = withContext(Dispatchers.IO) { parseDetail(JSONObject(httpGet(http, "$base/meta/$type/$id.json")).getJSONObject("meta"), type) }
+        metaCache[id] = d
+        return d
+    }
+
+    companion object {
+        val genres = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History",
+            "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller", "War", "Western")
+
+        fun parseMetas(arr: JSONArray?, type: String): List<Title> = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.str("imdb_id") ?: o.str("id") ?: return@mapNotNull null
+            if (!id.startsWith("tt")) return@mapNotNull null
+            Title(id, o.str("type") ?: type, o.str("name") ?: return@mapNotNull null, o.str("poster"), o.str("background"), o.str("logo"),
+                o.str("releaseInfo") ?: o.str("year"), o.str("imdbRating"), o.optJSONArray("genre").strings().ifEmpty { o.optJSONArray("genres").strings() }, o.str("description"))
+        }
+
+        fun parseDetail(m: JSONObject, type: String): TitleDetail {
+            val t = parseMetas(JSONArray().put(m), type).firstOrNull() ?: throw java.io.IOException("No details for this title")
+            val eps = m.optJSONArray("videos")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val v = a.optJSONObject(i) ?: return@mapNotNull null
+                    val s = v.optInt("season", -1); val e = v.optInt("episode", v.optInt("number", -1))
+                    if (s < 0 || e < 0) return@mapNotNull null
+                    Episode(s, e, v.str("name") ?: v.str("title") ?: "Episode $e", v.str("overview") ?: v.str("description"), v.str("thumbnail"),
+                        v.str("released")?.let { parseDate(it) } ?: 0L)
+                }
+            }.orEmpty().sortedWith(compareBy({ it.season }, { it.episode }))
+            return TitleDetail(
+                t, m.str("runtime")?.let { Regex("(\\d+)").find(it)?.value?.toIntOrNull() },
+                m.optJSONArray("cast").strings(), m.optJSONArray("director").strings(), eps,
+                m.optJSONArray("trailerStreams")?.optJSONObject(0)?.str("ytId") ?: m.optJSONArray("trailers")?.optJSONObject(0)?.str("source"),
+                m.optInt("moviedb_id", 0).takeIf { it > 0 }, m.optInt("tvdb_id", 0).takeIf { it > 0 },
+            )
+        }
+
+        private fun parseDate(s: String): Long = try { java.time.Instant.parse(s).toEpochMilli() } catch (_: Exception) { 0L }
+    }
+}
+
+/**
+ * A Stremio addon the user added (Torrentio, Comet, MediaFusion, AIOStreams… configured with their own debrid key).
+ * Only the stream part is used: it adds more sources to the list.
+ */
+class StremioAddon(val manifestUrl: String, private val http: OkHttpClient = TorBox.defaultClient) {
+    val base: String = manifestUrl.removeSuffix("/").removeSuffix("/manifest.json").replace(Regex("^stremio://"), "https://")
+    var name: String = base.substringAfter("://").substringBefore('/'); private set
+
+    suspend fun load(): StremioAddon = withContext(Dispatchers.IO) {
+        val j = JSONObject(httpGet(http, "$base/manifest.json"))
+        name = j.str("name") ?: name
+        this@StremioAddon
+    }
+
+    suspend fun streams(type: String, imdb: String, season: Int?, episode: Int?): List<Source> = withContext(Dispatchers.IO) {
+        val id = if (season != null && episode != null) "$imdb:$season:$episode" else imdb
+        val arr = JSONObject(httpGet(http, "$base/stream/$type/$id.json")).optJSONArray("streams") ?: return@withContext emptyList()
+        parseStreams(arr, name)
+    }
+
+    companion object {
+        fun parseStreams(arr: JSONArray, addon: String): List<Source> = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val hints = o.optJSONObject("behaviorHints")
+            val text = listOfNotNull(o.str("title"), o.str("description")).joinToString("\n")
+            val lines = text.lines()
+            val releaseName = hints?.str("filename") ?: lines.firstOrNull { Release.parse(it).let { r -> r.height > 0 || r.codec != null } } ?: lines.firstOrNull() ?: o.str("name") ?: return@mapNotNull null
+            val size = hints?.optLong("videoSize", 0)?.takeIf { it > 0 } ?: sizeFrom(text)
+            val seeds = Regex("👤\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val name = o.str("name").orEmpty()
+            val cachedMark = when {
+                Regex("\\[[A-Z]{2,3}\\+\\]|⚡|instant|cached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> true
+                Regex("\\[[A-Z]{2,3} download\\]|⏳|uncached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> false
+                else -> null
+            }
+            val url = o.str("url")
+            val hash = o.str("infoHash")
+            val headers = hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } } ?: emptyMap()
+            when {
+                url != null && url.startsWith("http") -> Source(releaseName, sizeBytes = size, seeders = seeds, cached = cachedMark, kind = Source.Kind.DIRECT, url = url,
+                    origin = addon, headers = headers)
+                hash != null -> Source(releaseName, sizeBytes = size, seeders = seeds, kind = Source.Kind.TORRENT, hash = hash, fileIdx = o.optInt("fileIdx", -1).takeIf { it >= 0 }, origin = addon)
+                else -> null
+            }
+        }
+
+        fun sizeFrom(text: String): Long {
+            val m = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*(GB|MB|GiB|MiB|TB)", RegexOption.IGNORE_CASE).find(text) ?: return 0
+            val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return 0
+            return (n * when (m.groupValues[2].uppercase()) { "TB" -> 1L shl 40; "GB", "GIB" -> 1L shl 30; else -> 1L shl 20 }).toLong()
+        }
+    }
+}
+
+/** Intro, recap, credits and "previously on" times for skipping. */
+data class Segments(val intro: List<LongRange> = emptyList(), val recap: List<LongRange> = emptyList(), val credits: List<LongRange> = emptyList(), val preview: List<LongRange> = emptyList()) {
+    val isEmpty get() = intro.isEmpty() && recap.isEmpty() && credits.isEmpty() && preview.isEmpty()
+
+    /** The segment playing at [posMs] (end = -1 means "until the end"), with its label. */
+    fun at(posMs: Long, durMs: Long): Pair<String, LongRange>? {
+        fun fix(r: LongRange) = if (r.last < 0) r.first..durMs.coerceAtLeast(r.first + 1) else r
+        listOf("Skip intro" to intro, "Skip recap" to recap, "Skip preview" to preview, "Skip credits" to credits).forEach { (label, list) ->
+            list.map(::fix).firstOrNull { posMs in it && it.last - posMs > 1500 }?.let { return label to it }
+        }
+        return null
+    }
+
+    /** When the credits start (for "next episode" timing), or null. */
+    fun creditsStart(): Long? = credits.firstOrNull()?.first
+}
+
+/** TheIntroDB first (the bigger database), IntroDB as a fallback. Both are free and need no key to read. */
+class SkipTimes(private val http: OkHttpClient = TorBox.defaultClient) {
+    private val cache = ConcurrentHashMap<String, Segments>()
+
+    suspend fun get(imdb: String, season: Int?, episode: Int?, tmdb: Int? = null, tvdb: Int? = null): Segments = withContext(Dispatchers.IO) {
+        val k = "$imdb:$season:$episode"
+        cache[k]?.let { return@withContext it }
+        val q = buildString {
+            append(when { tvdb != null -> "tvdb_id=$tvdb"; tmdb != null -> "tmdb_id=$tmdb"; else -> "imdb_id=$imdb" })
+            if (season != null) append("&season=$season")
+            if (episode != null) append("&episode=$episode")
+        }
+        var seg = runCatching { parseTheIntroDb(JSONObject(httpGet(http, "https://api.theintrodb.org/v4/media?$q"))) }.getOrDefault(Segments())
+        if (seg.intro.isEmpty() && season != null) {
+            val extra = runCatching { parseIntroDb(JSONObject(httpGet(http, "https://api.introdb.app/segments?imdb_id=$imdb&season=$season&episode=$episode"))) }.getOrNull()
+            if (extra != null) seg = Segments(extra.intro, seg.recap.ifEmpty { extra.recap }, seg.credits.ifEmpty { extra.credits }, seg.preview)
+        }
+        cache[k] = seg
+        seg
+    }
+
+    companion object {
+        private fun ranges(a: JSONArray?): List<LongRange> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val s = if (o.isNull("start_ms")) 0L else o.optLong("start_ms", 0)
+            val e = if (o.isNull("end_ms")) -1L else o.optLong("end_ms", -1)
+            if (e >= 0 && e <= s) null else s..e
+        }
+
+        fun parseTheIntroDb(j: JSONObject) = Segments(ranges(j.optJSONArray("intro")), ranges(j.optJSONArray("recap")), ranges(j.optJSONArray("credits")), ranges(j.optJSONArray("preview")))
+
+        fun parseIntroDb(j: JSONObject): Segments {
+            fun one(k: String): List<LongRange> {
+                val o = j.optJSONObject(k) ?: return emptyList()
+                val s = o.optLong("start_ms", -1); val e = o.optLong("end_ms", -1)
+                return if (s >= 0 && e > s) listOf(s..e) else emptyList()
+            }
+            return Segments(one("intro"), one("recap"), one("outro"))
+        }
+    }
+}
+
+data class Subtitle(val url: String, val lang: String, val label: String)
+
+/** Subtitles from Stremio's public OpenSubtitles addon. */
+class Subtitles(private val http: OkHttpClient = TorBox.defaultClient, private val base: String = "https://opensubtitles-v3.strem.io") {
+    suspend fun find(type: String, imdb: String, season: Int?, episode: Int?, langs: Set<String> = setOf("eng")): List<Subtitle> = withContext(Dispatchers.IO) {
+        val id = if (season != null && episode != null) "$imdb:$season:$episode" else imdb
+        val arr = JSONObject(httpGet(http, "$base/subtitles/$type/$id.json")).optJSONArray("subtitles") ?: return@withContext emptyList()
+        val all = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val url = o.str("url") ?: return@mapNotNull null
+            val lang = o.str("lang") ?: "und"
+            Subtitle(url, lang, langName(lang))
+        }
+        val wanted = all.filter { it.lang in langs }
+        // A few of each wanted language is plenty; the first ones are the most downloaded.
+        wanted.groupBy { it.lang }.flatMap { (_, l) -> l.take(4).mapIndexed { i, s -> if (i == 0) s else s.copy(label = "${s.label} ${i + 1}") } }
+    }
+
+    companion object {
+        fun langName(code: String) = when (code) {
+            "eng" -> "English"; "spa" -> "Spanish"; "fre", "fra" -> "French"; "ger", "deu" -> "German"; "ita" -> "Italian"; "por", "pob" -> "Portuguese"
+            "dut", "nld" -> "Dutch"; "pol" -> "Polish"; "ara" -> "Arabic"; "tur" -> "Turkish"; "jpn" -> "Japanese"; "kor" -> "Korean"; "chi", "zho" -> "Chinese"
+            else -> code
+        }
+    }
+}

@@ -17,7 +17,7 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit and UI tests
-        run: ./gradlew testDebugUnitTest :core:test :desktop:test --console=plain
+        run: ./gradlew testIptvDebugUnitTest testStreamDebugUnitTest :core:test :desktop:test --console=plain
       - name: Test report
         if: failure()
         uses: actions/upload-artifact@v4

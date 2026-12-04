@@ -9,6 +9,12 @@ plugins {
 val keyProps = Properties().apply {
     rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
+// Versions of the two apps (the release workflows read these lines).
+val iptvVersion = "2.2"
+val iptvVersionCode = 19
+val streamVersion = "1.0"
+val streamVersionCode = 1
+
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 
 android {
@@ -19,8 +25,26 @@ android {
         applicationId = "com.zapline.iptv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.1"
+    }
+
+    // Two apps from one codebase: Zapline IPTV (playlists, live TV) and Zapline Stream (films and series through
+    // TorBox). They share the player, casting and design; each has its own home screens.
+    flavorDimensions += "product"
+    productFlavors {
+        create("iptv") {
+            dimension = "product"
+            applicationId = "com.zapline.iptv"
+            versionCode = iptvVersionCode
+            versionName = iptvVersion
+            manifestPlaceholders["appLabel"] = "Zapline"
+        }
+        create("stream") {
+            dimension = "product"
+            applicationId = "com.zapline.stream"
+            versionCode = streamVersionCode
+            versionName = streamVersion
+            manifestPlaceholders["appLabel"] = "Zapline Stream"
+        }
     }
 
     // Release signing comes from outside the repo: environment variables (CI) or a local, git-ignored
@@ -86,6 +110,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-extractor:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    // Software audio decoding (DTS, TrueHD, AC-3/E-AC-3) for phones without those decoders.
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
 
     // Chromecast: the Default Media Receiver plays HLS and MP4 sent from the phone.
     implementation("com.google.android.gms:play-services-cast-framework:22.0.0")
@@ -104,5 +130,6 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.test:core:1.6.1")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

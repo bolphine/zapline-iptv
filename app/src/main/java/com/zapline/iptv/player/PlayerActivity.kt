@@ -39,6 +39,8 @@ class PlayerHost(val prefs: Prefs, val main: Pane, private val newPane: (Int) ->
     /** Which pane's sound is on in multiview (0 = main). */
     var audioSlot by mutableIntStateOf(0); private set
     var surf by mutableStateOf(false)
+    /** Surf through films/episodes (a feed) rather than the upright single-title view. */
+    var feed by mutableStateOf(false)
     var controls by mutableStateOf(true)
     var locked by mutableStateOf(false)
     var panel by mutableStateOf(Panel.NONE)
@@ -201,6 +203,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
         host.caster = Caster(this) { connected -> if (connected) host.beginCasting() else host.endCasting() }.takeIf { it.available }
         applyOrientation(host.orientation)
+        if (PlayQueue.feed) { host.surf = true; host.feed = true; host.controls = false; PlayQueue.feed = false }
         setContent { ZaplineTheme { PlayerRoot(host, this) } }
     }
 
@@ -209,7 +212,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Opened again (e.g. while in picture-in-picture): play the newly chosen channel.
         if (!::host.isInitialized) return
         host.closeSecond()
-        host.surf = false
+        host.surf = PlayQueue.feed; host.feed = PlayQueue.feed; PlayQueue.feed = false
         host.main.play(PlayQueue.index)
     }
 

@@ -32,6 +32,13 @@ import com.zapline.iptv.data.XtreamAuth
 import com.zapline.iptv.lang.ChannelNames
 import com.zapline.iptv.model.Channel
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One selectable audio, subtitle or video track. */
 data class TrackOption(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean)
@@ -65,6 +72,14 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     var muted by mutableStateOf(false); private set
 
     private var useHls = false
+    // ---- versions whose links are fetched first (Zapline Stream) ----
+    private val scope = MainScope()
+    private var resolveJob: Job? = null
+    /** What the current version turned into once fetched. */
+    var resolved by mutableStateOf<PlaybackHooks.Resolved?>(null); private set
+    private var refetched = false
+    private val hook: PlaybackHooks.Resolver? get() = PlaybackHooks.resolver?.takeIf { r -> channel?.url?.let { r.handles(it) } == true }
+    val hooked: Boolean get() = hook != null
     private var triedAlternate = false
     var onEnded: (() -> Unit)? = null
 
@@ -99,6 +114,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         get() {
             val e = entry ?: return null
             if (e.variants.size < 2) return null
+            if (hooked) return "Source ${variantIndex + 1}/${e.variants.size}"
             return "${ChannelNames.versionLabel(e.variants[variantIndex].name)} ${variantIndex + 1}/${e.variants.size}"
         }
 
@@ -117,7 +133,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     fun create() {
         if (player != null) return
-        val p = ExoPlayer.Builder(ctx)
+        AudioSync.watch(ctx)
+        val p = ExoPlayer.Builder(ctx, AudioSync.renderersFactory(ctx))
             .setAudioAttributes(AudioAttributes.DEFAULT, slot == 0)   // only the main pane takes audio focus
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
@@ -160,6 +177,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     }
 
     fun release() {
+        resolveJob?.cancel()
+        scope.cancel()
         handler.removeCallbacks(watchdog)
         clearBusy()
         saveProgress()
@@ -261,6 +280,12 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     fun retry() = play(index, recordRecent = false)
 
+    /** Switch to version [v] (from the versions list), keeping the position for films and episodes. */
+    fun pickVersion(v: Int) {
+        val n = entry?.variants?.size ?: return
+        if (v in 0 until n && v != variantIndex) { status = null; saveProgress(); playVariant(v) }
+    }
+
     fun cycleVersion() {
         val n = entry?.variants?.size ?: return
         if (n > 1) { status = null; saveProgress(); playVariant((variantIndex + 1) % n) }
@@ -272,6 +297,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         variantIndex = v.coerceIn(0, e.variants.size - 1)
         val ch = e.variants[variantIndex]
         triedAlternate = false
+        refetched = false
         useHls = looksLikeHls(ch.url)
         start(ch)
     }
@@ -349,6 +375,10 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     private fun start(original: Channel) {
         error = null
+        resolveJob?.cancel()
+        val r = PlaybackHooks.resolver
+        if (r != null && r.handles(original.url)) { startHooked(r, original); return }
+        resolved = null
         // Links downloaded under an older login are pointed at the current one.
         val fixed = XtreamAuth.withCurrentLogin(original.url, prefs)
         val ua = original.userAgent ?: currentUa ?: XtreamAuth.userAgentFor(prefs, fixed)
@@ -365,6 +395,44 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         }
         p.prepare()
         p.playWhenReady = true
+    }
+
+    /** Fetch the link for this version (TorBox), then play it; on failure move to the next version. */
+    private fun startHooked(r: PlaybackHooks.Resolver, original: Channel) {
+        val e = entry ?: return
+        val atIndex = index; val atVariant = variantIndex
+        fun same() = index == atIndex && variantIndex == atVariant && entry === e
+        resolved = null
+        buffering = true
+        status = "Getting it ready…"
+        player?.stop()
+        resolveJob = scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) { r.resolve(e, original) { msg -> handler.post { if (same()) status = msg } } }
+                if (!same()) return@launch
+                resolved = res
+                status = null
+                val ch = res.channel
+                castSink?.let { sink -> sink(e, ch, res.resumeMs); return@launch }
+                val p = player ?: return@launch
+                useHls = looksLikeHls(ch.url)
+                val src = buildSource(ctx, ch, useHls, res.subtitles)
+                if (res.resumeMs > 0) { p.setMediaSource(src, res.resumeMs); status = "Resuming from ${formatTime(res.resumeMs)}" } else p.setMediaSource(src)
+                p.prepare()
+                p.playWhenReady = true
+            } catch (c: CancellationException) {
+                throw c
+            } catch (ex: Exception) {
+                if (!same()) return@launch
+                buffering = false
+                val n = e.variants.size
+                val msg = ex.message ?: "Couldn't get this version."
+                if (variantIndex + 1 < n) {
+                    status = "$msg Trying the next one…"
+                    playVariant(variantIndex + 1)
+                } else { status = null; error = msg + if (n > 1) "\nTried all $n versions." else "" }
+            }
+        }
     }
 
     fun togglePlay() {
@@ -389,7 +457,20 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         val n = entry?.variants?.size ?: 0
         val code = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
         val ch = channel
-        if (code != null && ch != null && slot == 0 && XtreamAuth.isRefusal(code) && recoverRefusal(ch, code)) return
+        val hk = hook
+        if (hk != null && ch != null) {
+            val e2 = entry
+            if (!refetched && e2 != null && (code != null || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)) {
+                refetched = true
+                hk.failed(e2, ch)
+                saveProgress()
+                status = "Link expired, getting a fresh one…"
+                start(ch)
+                return
+            }
+            if (e2 != null) hk.failed(e2, ch)
+        }
+        if (code != null && ch != null && slot == 0 && hk == null && XtreamAuth.isRefusal(code) && recoverRefusal(ch, code)) return
         when {
             e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> { p.seekToDefaultPosition(); p.prepare() }
             // Many IPTV links have no extension: if the container guess was wrong, try the other one once.
@@ -493,6 +574,9 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         val url = channel?.url ?: return
         val dur = p.duration
         if (dur <= 0) return
+        val e = entry
+        val ex = PlaybackHooks.extras
+        if (hooked && e != null && ex != null) { try { ex.progress(e, channel!!, if (finished) dur else p.currentPosition, dur) } catch (_: Exception) {}; return }
         try { prefs.saveResume(url, if (finished) dur else p.currentPosition, dur) } catch (_: Exception) {}
     }
 
@@ -631,7 +715,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             else -> mime.substringAfter('/')
         }
 
-        fun buildSource(ctx: Context, ch: Channel, hls: Boolean): MediaSource {
+        fun buildSource(ctx: Context, ch: Channel, hls: Boolean, subtitles: List<PlaybackHooks.Subtitle> = emptyList()): MediaSource {
             val headers = HashMap<String, String>()
             ch.referrer?.let { headers["Referer"] = it }
             ch.origin?.let { headers["Origin"] = it }
@@ -642,6 +726,16 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 .setReadTimeoutMs(20_000)
                 .setDefaultRequestProperties(headers)
             val ds = DefaultDataSource.Factory(ctx, http)
+            if (subtitles.isNotEmpty() && !hls) {
+                // Side-loaded subtitles (OpenSubtitles) merged with the file's own tracks.
+                val subs = subtitles.map { s ->
+                    MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(s.url))
+                        .setMimeType(if (s.url.contains(".vtt", true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+                        .setLanguage(s.lang).setLabel(s.label).build()
+                }
+                return androidx.media3.exoplayer.source.DefaultMediaSourceFactory(ds, DefaultExtractorsFactory())
+                    .createMediaSource(MediaItem.Builder().setUri(ch.url).setSubtitleConfigurations(subs).build())
+            }
             return if (hls) {
                 HlsMediaSource.Factory(ds)
                     .setAllowChunklessPreparation(true)
