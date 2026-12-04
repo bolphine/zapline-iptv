@@ -150,7 +150,10 @@ class StremioAddon(val manifestUrl: String, private val http: OkHttpClient = Tor
             val hints = o.optJSONObject("behaviorHints")
             val text = listOfNotNull(o.str("title"), o.str("description")).joinToString("\n")
             val lines = text.lines()
-            val releaseName = hints?.str("filename") ?: lines.firstOrNull { Release.parse(it).let { r -> r.height > 0 || r.codec != null } } ?: lines.firstOrNull() ?: o.str("name") ?: return@mapNotNull null
+            // Addons decorate lines with emoji ("📂 Film.2024.2160p…"): strip those so the release name reads cleanly.
+            fun clean(l: String) = l.replace(Regex("^[^\\p{L}\\p{N}\\[(]+"), "").trim()
+            val releaseName = hints?.str("filename") ?: lines.map(::clean).firstOrNull { Release.parse(it).let { r -> r.height > 0 || r.codec != null } }
+                ?: lines.map(::clean).firstOrNull { it.isNotBlank() } ?: o.str("name") ?: return@mapNotNull null
             val size = hints?.optLong("videoSize", 0)?.takeIf { it > 0 } ?: sizeFrom(text)
             val seeds = Regex("👤\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: -1
             val name = o.str("name").orEmpty()

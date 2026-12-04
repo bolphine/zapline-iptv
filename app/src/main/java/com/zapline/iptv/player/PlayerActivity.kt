@@ -136,7 +136,14 @@ class PlayerHost(val prefs: Prefs, val main: Pane, private val newPane: (Int) ->
         second?.mute(audioSlot != 1)
     }
 
-    fun setResize(m: Int) { resizeMode = m; prefs.resizeMode = m }
+    fun setResize(m: Int) { resizeMode = m; prefs.resizeMode = m; zoom = 1f; pan = androidx.compose.ui.geometry.Offset.Zero }
+    /** Pinch zoom on the picture (1 = as the picture mode shows it) and where it's panned to. */
+    var zoom by mutableFloatStateOf(1f)
+    var pan by mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
+    /** Text shown while dragging to seek or zooming ("+1:20 · 12:34 / 45:00"). */
+    var dragHint by mutableStateOf<String?>(null)
+    /** Held down: playing at double speed. */
+    var fastForward by mutableStateOf(false)
     fun setSubtitleSize(s: Float) { subtitleScale = s; prefs.subtitleScale = s }
 
     /** The current programme on a pane, if the guide knows it. */
@@ -200,6 +207,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
+        prefs.p.getFloat("playerBrightness", -1f).takeIf { it > 0 }?.let { b -> window.attributes = window.attributes.apply { screenBrightness = b } }
 
         host.caster = Caster(this) { connected -> if (connected) host.beginCasting() else host.endCasting() }.takeIf { it.available }
         applyOrientation(host.orientation)
@@ -224,8 +232,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     override fun onStart() {
         super.onStart()
         if (!::host.isInitialized || PlayQueue.items.isEmpty()) return
-        host.main.create()
-        host.main.play(pendingStart ?: host.main.index)
+        // Films and episodes were only paused while away: carry straight on. Otherwise (live, or away a long time) reopen.
+        if (!host.main.unpark()) {
+            host.main.create()
+            host.main.play(pendingStart ?: host.main.index)
+        }
         pendingStart = null
         host.second?.let { it.create(); it.play(it.index, recordRecent = false) }
         host.setAudio(host.audioSlot)
@@ -239,12 +250,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         host.caster?.stop()
         com.zapline.iptv.data.Health.watching = false
         pendingStart = host.main.index
-        host.main.release()
+        // Films and episodes: keep everything, paused, for a while. Live channels: let go, so the provider connection is free.
+        if (host.main.isVod && !host.multi && !host.casting && host.main.player != null) host.main.park()
+        else host.main.release()
         host.second?.release()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::host.isInitialized) host.main.release()
         sleepJob?.cancel(); matchJob?.cancel(); rotationJob?.cancel()
     }
 
@@ -323,7 +337,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     override fun setBrightness(v: Float) {
-        window.attributes = window.attributes.apply { screenBrightness = v.coerceIn(0.02f, 1f) }
+        val b = v.coerceIn(0.01f, 1f)
+        window.attributes = window.attributes.apply { screenBrightness = b }
+        prefs.p.edit().putFloat("playerBrightness", b).apply()   // VLC-style: the player remembers it
     }
 
     override fun volume(): Float {

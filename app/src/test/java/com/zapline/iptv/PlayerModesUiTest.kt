@@ -73,7 +73,7 @@ class PlayerModesUiTest : UiTestBase() {
             waitFor(5_000, "subtitle size applied") { Prefs(ctx).subtitleScale == 1.3f }
             compose.onNodeWithText("Player settings").assertExists()     // choosing an option keeps the panel open
             // An option further down the sheet, after scrolling to it
-            press("Zoom")
+            press("Fill screen")
             waitFor(5_000, "zoom applied") { Prefs(ctx).resizeMode == 1 }
             compose.onNodeWithText("Player settings").assertExists()     // choosing an option keeps the panel open
             assertEquals(1, Prefs(ctx).resizeMode)

@@ -10,10 +10,10 @@ val keyProps = Properties().apply {
     rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 // Versions of the two apps (the release workflows read these lines).
-val iptvVersion = "2.2"
-val iptvVersionCode = 19
-val streamVersion = "1.1"
-val streamVersionCode = 2
+val iptvVersion = "2.3"
+val iptvVersionCode = 20
+val streamVersion = "1.2"
+val streamVersionCode = 3
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 

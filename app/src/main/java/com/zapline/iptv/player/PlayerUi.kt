@@ -111,6 +111,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.BrightnessMedium
+import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -195,9 +206,12 @@ fun VideoSurface(
     /** Fill the space around the picture with its own blurred colours. */
     ambient: Boolean = false,
 ) {
-    val resize = when (resizeOverride ?: host.resizeMode) {
-        1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    val mode = resizeOverride ?: host.resizeMode
+    val forced = forcedRatio(mode)
+    val resize = when {
+        forced != null -> AspectRatioFrameLayout.RESIZE_MODE_FILL      // stretched to the box, which has the chosen shape
+        mode == 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        mode == 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
     }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
@@ -226,7 +240,7 @@ fun VideoSurface(
                 v.resizeMode = resize
                 v.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * host.subtitleScale)
             },
-            modifier = Modifier.fillMaxSize().then(videoModifier),
+            modifier = (if (forced != null) Modifier.aspectRatio(forced) else Modifier.fillMaxSize()).then(videoModifier),
         )
         if (pane.buffering && pane.error == null) {
             CircularProgressIndicator(Modifier.size(44.dp), color = Palette.Tally, strokeWidth = 3.dp, trackColor = Color(0x33FFFFFF))
@@ -356,16 +370,28 @@ private fun rememberPosition(pane: Pane, active: Boolean): Pair<Long, Long> {
 
 // ================================================================== gestures
 
+/** Picture modes: label for each (resizeMode values). */
+internal val AspectModes = listOf(0 to "Fit", 1 to "Fill screen", 2 to "Stretch", 3 to "16:9", 4 to "4:3", 5 to "21:9")
+
+/** Shape forced on the picture by a mode (16:9, 4:3, 21:9), or null for Fit / Fill / Stretch. */
+internal fun forcedRatio(mode: Int): Float? = when (mode) { 3 -> 16f / 9f; 4 -> 4f / 3f; 5 -> 2.39f; else -> null }
+
+private enum class Drag { NONE, IGNORE, BRIGHTNESS, VOLUME, SEEK, ZAP, PAN, ZOOM }
+
 /**
- * Touch layer over the picture:
- * tap shows/hides controls, double-tap left/right skips 10 s on films,
- * vertical swipe changes channel in the middle, brightness on the left edge, volume on the right.
+ * Touch layer over the picture, VLC-style:
+ * - tap: controls; double-tap left/right: back/forward 10 s (films), play/pause (live)
+ * - hold: double speed while held (films)
+ * - slide up/down on the left: brightness; on the right: volume (past 100% boosts up to 200%)
+ * - slide sideways: seek (films); slide up/down in the middle: change channel (live)
+ * - pinch: zoom the picture (snaps to "fill screen"), drag to move it while zoomed
  */
 @Composable
-private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, edgeGestures: Boolean, onTouch: () -> Unit) {
+private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, edgeGestures: Boolean, pinch: Boolean = false, onTouch: () -> Unit) {
     val density = LocalDensity.current
     val zapThreshold = with(density) { 70.dp.toPx() }
     val locked = host.locked
+    val scope = rememberCoroutineScope()
     Box(
         Modifier.fillMaxSize()
             .pointerInput(locked, pane.isVod) {
@@ -379,54 +405,157 @@ private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, e
                             host.main.status = if (off.x < size.width / 2) "Back 10 seconds" else "Forward 10 seconds"
                         } else pane.togglePlay()
                     },
+                    onPress = {
+                        if (locked || !pane.isVod) return@detectTapGestures
+                        var before = 1f
+                        val hold = scope.launch {
+                            delay(550)
+                            val p = pane.player ?: return@launch
+                            if (!p.isPlaying) return@launch
+                            before = p.playbackParameters.speed
+                            p.setPlaybackSpeed(2f); host.fastForward = true; host.controls = false
+                        }
+                        tryAwaitRelease()
+                        hold.cancel()
+                        if (host.fastForward) { pane.player?.setPlaybackSpeed(before); host.fastForward = false }
+                    },
                 )
             }
-            .pointerInput(locked, edgeGestures, pane.items.size) {
+            .pointerInput(locked, edgeGestures, pinch, pane.items.size, pane.isVod) {
                 if (locked) return@pointerInput
-                var mode = 0; var start = 0f; var total = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { off ->
-                        total = 0f
-                        mode = when {
-                            !edgeGestures -> 0
-                            off.x < size.width * 0.28f -> 1
-                            off.x > size.width * 0.72f -> 2
-                            else -> 0
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val slop = viewConfiguration.touchSlop
+                    var mode = Drag.NONE
+                    var total = Offset.Zero
+                    var start = 0f
+                    var seekFrom = 0L; var seekTo = 0L
+                    val w = size.width.toFloat(); val h = size.height.toFloat()
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val pressed = ev.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        // Two fingers: zoom (full screen only).
+                        if (pinch && pressed.size >= 2) {
+                            if (mode != Drag.ZOOM) { mode = Drag.ZOOM; host.gesture = null }
+                            val z = ev.calculateZoom(); val pn = ev.calculatePan()
+                            host.zoom = (host.zoom * z).coerceIn(1f, 4f)
+                            host.pan = clampPan(host.pan + pn, host.zoom, w, h)
+                            host.dragHint = "Zoom ${(host.zoom * 100).toInt()}%"
+                            ev.changes.forEach { it.consume() }
+                            continue
                         }
-                        start = when (mode) { 1 -> actions.brightness(); 2 -> actions.volume(); else -> 0f }
-                    },
-                    onVerticalDrag = { _, d ->
-                        total += d
-                        if (mode != 0) {
-                            val v = (start - total / (size.height * 0.75f)).coerceIn(0f, 1f)
-                            if (mode == 1) actions.setBrightness(v) else actions.setVolume(v)
-                            host.gesture = (if (mode == 1) "Brightness" else "Volume") to v
+                        if (mode == Drag.ZOOM) { ev.changes.forEach { it.consume() }; continue }
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        total += ch.positionChange()
+                        if (mode == Drag.NONE && total.getDistance() > slop) {
+                            val x = down.position.x
+                            val horizontal = abs(total.x) > abs(total.y) * 1.2f
+                            val dur = pane.player?.duration ?: 0L
+                            mode = when {
+                                host.zoom > 1.01f && pinch -> Drag.PAN
+                                horizontal && pane.isVod && dur > 0 -> Drag.SEEK
+                                horizontal -> Drag.IGNORE
+                                // Films: left half brightness, right half volume. Live: edges, with channel changing in the middle.
+                                edgeGestures && pane.isVod -> if (x < w / 2) Drag.BRIGHTNESS else Drag.VOLUME
+                                edgeGestures && x < w * 0.3f -> Drag.BRIGHTNESS
+                                edgeGestures && x > w * 0.7f -> Drag.VOLUME
+                                !pane.isVod && pane.items.size > 1 -> Drag.ZAP
+                                else -> Drag.IGNORE
+                            }
+                            when (mode) {
+                                Drag.BRIGHTNESS -> start = actions.brightness()
+                                Drag.VOLUME -> start = actions.volume() + pane.boostLevel
+                                Drag.SEEK -> { seekFrom = pane.player?.currentPosition ?: 0L; seekTo = seekFrom }
+                                else -> {}
+                            }
                         }
-                    },
-                    onDragEnd = {
-                        if (mode == 0 && !pane.isVod && pane.items.size > 1 && abs(total) > zapThreshold) {
-                            pane.step(if (total < 0) 1 else -1)
+                        when (mode) {
+                            Drag.BRIGHTNESS -> {
+                                val v = (start - total.y / (h * 0.7f)).coerceIn(0f, 1f)
+                                actions.setBrightness(v); host.gesture = "Brightness" to v
+                            }
+                            Drag.VOLUME -> {
+                                val v = (start - total.y / (h * 0.7f)).coerceIn(0f, 2f)
+                                actions.setVolume(minOf(v, 1f)); pane.setBoost((v - 1f).coerceAtLeast(0f))
+                                host.gesture = "Volume" to v
+                            }
+                            Drag.SEEK -> {
+                                val dur = pane.player?.duration ?: 0L
+                                // A full swipe across is about 3 minutes, faster the further you go.
+                                val frac = total.x / w
+                                val delta = (frac * 180_000 * (1 + abs(frac) * 2)).toLong()
+                                seekTo = (seekFrom + delta).coerceIn(0L, (dur - 1000).coerceAtLeast(0L))
+                                val d = seekTo - seekFrom
+                                host.dragHint = (if (d >= 0) "+" else "−") + Pane.formatTime(abs(d)) + "   " + Pane.formatTime(seekTo) + " / " + Pane.formatTime(dur)
+                            }
+                            Drag.PAN -> host.pan = clampPan(host.pan + ch.positionChange(), host.zoom, w, h)
+                            else -> {}
                         }
-                        host.gesture = null
-                    },
-                    onDragCancel = { host.gesture = null },
-                )
+                        if (mode != Drag.NONE && mode != Drag.IGNORE) ch.consume()
+                    }
+                    when (mode) {
+                        Drag.SEEK -> { pane.player?.seekTo(seekTo); onTouch() }
+                        Drag.ZAP -> if (abs(total.y) > zapThreshold) pane.step(if (total.y < 0) 1 else -1)
+                        Drag.ZOOM -> {
+                            // Snap: back to the whole picture, or exactly filling the screen.
+                            val fill = fillScale(pane, w, h)
+                            when {
+                                host.zoom < 1.08f -> { host.zoom = 1f; host.pan = Offset.Zero; pane.status = "Whole picture" }
+                                fill != null && abs(host.zoom - fill) < fill * 0.1f -> { host.zoom = fill; host.pan = clampPan(host.pan, fill, w, h); pane.status = "Fill screen" }
+                            }
+                        }
+                        else -> {}
+                    }
+                    host.gesture = null
+                    host.dragHint = null
+                }
             },
     )
 }
 
+/** Zoom that makes the picture exactly fill [w]×[h] (cropping the edges), from the video's shape. */
+private fun fillScale(pane: Pane, w: Float, h: Float): Float? {
+    val vs = pane.player?.videoSize ?: return null
+    if (vs.width <= 0 || vs.height <= 0) return null
+    val vr = vs.width * vs.pixelWidthHeightRatio / vs.height
+    val sr = w / h
+    return if (vr > sr) vr / sr else sr / vr
+}
+
+/** Keeps a zoomed picture covering the screen edge to edge while it's moved. */
+private fun clampPan(p: Offset, zoom: Float, w: Float, h: Float): Offset {
+    val mx = (w * (zoom - 1f)) / 2f; val my = (h * (zoom - 1f)) / 2f
+    return Offset(p.x.coerceIn(-mx, mx), p.y.coerceIn(-my, my))
+}
+
 @Composable
 private fun GestureIndicator(host: PlayerHost, modifier: Modifier) {
+    val hint = host.dragHint
+    if (host.fastForward) {
+        Row(modifier.clip(RoundedCornerShape(24.dp)).background(Scrim).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.FastForward, null, tint = OnVideo)
+            Text("2× speed", Modifier.padding(start = 8.dp), color = OnVideo, style = MaterialTheme.typography.labelLarge)
+        }
+        return
+    }
+    if (hint != null) {
+        Text(hint, modifier.clip(RoundedCornerShape(24.dp)).background(Scrim).padding(horizontal = 18.dp, vertical = 12.dp),
+            color = OnVideo, style = MaterialTheme.typography.titleMedium)
+        return
+    }
     val g = host.gesture ?: return
+    val boosted = g.first == "Volume" && g.second > 1f
     Row(
         modifier.clip(RoundedCornerShape(24.dp)).background(Scrim).padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (g.first == "Brightness") Icons.Default.BrightnessMedium else Icons.AutoMirrored.Filled.VolumeUp, g.first, tint = OnVideo)
+        Icon(if (g.first == "Brightness") Icons.Default.BrightnessMedium else Icons.AutoMirrored.Filled.VolumeUp, g.first, tint = if (boosted) Palette.Alert else OnVideo)
         Box(Modifier.padding(start = 12.dp).width(140.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF))) {
-            Box(Modifier.fillMaxWidth(g.second).fillMaxHeight().background(Palette.Tally))
+            Box(Modifier.fillMaxWidth(minOf(g.second, 1f)).fillMaxHeight().background(Palette.Tally))
+            if (boosted) Box(Modifier.fillMaxWidth(g.second - 1f).fillMaxHeight().background(Palette.Alert))
         }
-        Text("${(g.second * 100).toInt()}%", Modifier.padding(start = 12.dp).width(40.dp), color = OnVideo, style = MaterialTheme.typography.labelMedium)
+        Text("${(g.second * 100).toInt()}%", Modifier.padding(start = 12.dp).width(46.dp), color = if (boosted) Palette.Alert else OnVideo, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -446,8 +575,9 @@ private fun FullscreenPlayer(host: PlayerHost, actions: PlayerActions) {
     AutoIdentifyMatch(host, actions, cur)
 
     Box(Modifier.fillMaxSize()) {
-        VideoSurface(pane, host, Modifier.fillMaxSize(), ambient = host.ambient)
-        GestureLayer(host, actions, pane, edgeGestures = host.prefs.gestures) { touch++ }
+        VideoSurface(pane, host, Modifier.fillMaxSize(), ambient = host.ambient && host.zoom <= 1.01f,
+            videoModifier = Modifier.graphicsLayer { scaleX = host.zoom; scaleY = host.zoom; translationX = host.pan.x; translationY = host.pan.y })
+        GestureLayer(host, actions, pane, edgeGestures = host.prefs.gestures, pinch = true) { touch++ }
 
         AnimatedVisibility(host.controls && !host.locked, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
@@ -731,6 +861,23 @@ private fun CenterControls(pane: Pane, large: Boolean = true, onTouch: () -> Uni
     }
 }
 
+/** Cycles the picture mode (Fit, Fill screen, Stretch, 16:9, 4:3, 21:9), like VLC's aspect button. */
+@Composable
+private fun AspectButton(host: PlayerHost, pane: Pane, onTouch: () -> Unit) {
+    val label = if (host.zoom > 1.01f) "Zoom ${(host.zoom * 100).toInt()}%" else AspectModes.firstOrNull { it.first == host.resizeMode }?.second ?: "Fit"
+    Row(
+        Modifier.padding(start = 8.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x33FFFFFF)).clickable {
+            val i = AspectModes.indexOfFirst { it.first == host.resizeMode }
+            val next = if (host.zoom > 1.01f) AspectModes[0] else AspectModes[(i + 1) % AspectModes.size]
+            host.setResize(next.first); pane.status = "Picture: ${next.second}"; onTouch()
+        }.padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.AspectRatio, "Picture shape", Modifier.size(18.dp), tint = OnVideo)
+        Text(label, Modifier.padding(start = 6.dp), color = OnVideo, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 @Composable
 private fun RoundButton(icon: ImageVector, label: String, size: Dp, accent: Boolean = false, onClick: () -> Unit) {
     Box(
@@ -777,6 +924,7 @@ private fun BottomBar(host: PlayerHost, actions: PlayerActions, pane: Pane, cur:
         if (showModes) {
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 pane.versionLabel?.let { v -> Pill(v) { pane.cycleVersion(); onTouch() } }
+                AspectButton(host, pane, onTouch)
                 if (host.sleepAt > 0) {
                     Text("Sleep at ${hm(host.sleepAt)}", Modifier.padding(start = 10.dp), color = Palette.Tally, style = MaterialTheme.typography.labelMedium)
                 }
@@ -876,7 +1024,7 @@ private fun PortraitPlayer(host: PlayerHost, actions: PlayerActions) {
     Column(Modifier.fillMaxSize().background(Palette.Ink).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             VideoSurface(pane, host, Modifier.fillMaxSize(), resizeOverride = if (host.resizeMode == 2) 2 else null, ambient = host.ambient)
-            GestureLayer(host, actions, pane, edgeGestures = false) { touch++ }
+            GestureLayer(host, actions, pane, edgeGestures = host.prefs.gestures) { touch++ }
             androidx.compose.animation.AnimatedVisibility(host.controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
                     IconButton(onClick = actions::exit, modifier = Modifier.align(Alignment.TopStart)) {
@@ -1404,7 +1552,8 @@ private fun SettingsPanel(host: PlayerHost, actions: PlayerActions) {
             video.forEach { t -> OptionRow(t.label, !pane.videoAuto && t.selected) { pane.selectVideo(t) } }
         }
         SettingBlock("Picture") {
-            Chips(listOf(0 to "Fit", 1 to "Zoom", 2 to "Stretch"), host.resizeMode) { host.setResize(it) }
+            Chips(AspectModes, host.resizeMode) { host.setResize(it) }
+            Hint("Pinch the picture to zoom (it snaps to fill the screen), and drag to move it. The shape button under the picture cycles these too.")
             Chips(listOf(true to "Ambient blur on", false to "Off"), host.ambient) { host.updateAmbient(it) }
             Hint("Ambient blur fills the space around a picture that doesn't fill the screen with its own colours.")
         }

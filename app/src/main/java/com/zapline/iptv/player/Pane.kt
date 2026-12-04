@@ -73,13 +73,59 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     private var useHls = false
     // ---- versions whose links are fetched first (Zapline Stream) ----
-    private val scope = MainScope()
+    private var scope = MainScope()
     private var resolveJob: Job? = null
     /** What the current version turned into once fetched. */
     var resolved by mutableStateOf<PlaybackHooks.Resolved?>(null); private set
     private var refetched = false
     private val hook: PlaybackHooks.Resolver? get() = PlaybackHooks.resolver?.takeIf { r -> channel?.url?.let { r.handles(it) } == true }
     val hooked: Boolean get() = hook != null
+    private var scopeAlive = true
+
+    // ---- leaving the app and coming back ----
+    /** Paused in the background with everything kept (films and episodes), so coming back carries on instantly. */
+    var parked = false; private set
+    private var wasPlaying = false
+    /** After this long away the player is let go (frees memory and the connection); coming back reopens at the same spot. */
+    private val parkTimeout = Runnable { if (parked) { val keepPaused = !wasPlaying; release(); resumePaused = keepPaused } }
+    /** Reopen paused (the viewer had paused before leaving). */
+    var resumePaused = false
+
+    fun park(maxMs: Long = 15 * 60_000L) {
+        val p = player ?: return
+        saveProgress()
+        wasPlaying = p.playWhenReady
+        p.pause()
+        parked = true
+        handler.removeCallbacks(watchdog)
+        handler.postDelayed(parkTimeout, maxMs)
+    }
+
+    /** Back from the background. Returns false when the player was let go and has to be reopened. */
+    fun unpark(): Boolean {
+        handler.removeCallbacks(parkTimeout)
+        if (!parked || player == null) return false
+        parked = false
+        handler.removeCallbacks(watchdog); handler.postDelayed(watchdog, 2_000)
+        if (wasPlaying) player?.play()
+        return true
+    }
+
+    // ---- volume above 100% ----
+    private var boost: android.media.audiofx.LoudnessEnhancer? = null
+    /** Extra loudness on top of the phone's maximum, 0..1 (VLC-style 100–200%). */
+    var boostLevel by androidx.compose.runtime.mutableFloatStateOf(0f); private set
+
+    fun setBoost(level: Float) {
+        boostLevel = level.coerceIn(0f, 1f)
+        val p = player ?: return
+        try {
+            if (boostLevel <= 0.001f) { boost?.enabled = false; return }
+            val b = boost ?: android.media.audiofx.LoudnessEnhancer(p.audioSessionId).also { boost = it }
+            b.setTargetGain((boostLevel * 1200).toInt())     // up to +12 dB
+            b.enabled = true
+        } catch (_: Exception) { boost = null }
+    }
     private var triedAlternate = false
     var onEnded: (() -> Unit)? = null
 
@@ -133,6 +179,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     fun create() {
         if (player != null) return
+        if (!scopeAlive) { scope = MainScope(); scopeAlive = true }
         AudioSync.watch(ctx)
         val p = ExoPlayer.Builder(ctx, AudioSync.renderersFactory(ctx))
             .setAudioAttributes(AudioAttributes.DEFAULT, slot == 0)   // only the main pane takes audio focus
@@ -178,7 +225,10 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     fun release() {
         resolveJob?.cancel()
-        scope.cancel()
+        scope.cancel(); scopeAlive = false
+        handler.removeCallbacks(parkTimeout)
+        parked = false
+        boost?.release(); boost = null
         handler.removeCallbacks(watchdog)
         clearBusy()
         saveProgress()
@@ -394,7 +444,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             p.setMediaSource(buildSource(ctx, ch, useHls))
         }
         p.prepare()
-        p.playWhenReady = true
+        p.playWhenReady = !resumePaused
+        resumePaused = false
     }
 
     /** Fetch the link for this version (TorBox), then play it; on failure move to the next version. */
@@ -419,7 +470,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 val src = buildSource(ctx, ch, useHls, res.subtitles)
                 if (res.resumeMs > 0) { p.setMediaSource(src, res.resumeMs); status = "Resuming from ${formatTime(res.resumeMs)}" } else p.setMediaSource(src)
                 p.prepare()
-                p.playWhenReady = true
+                p.playWhenReady = !resumePaused
+                resumePaused = false
             } catch (c: CancellationException) {
                 throw c
             } catch (ex: Exception) {

@@ -232,6 +232,19 @@ class AddonAndSkipTest {
         assertEquals("https://c/r/2", best.url)
     }
 
+    @Test fun readsMediaFusionStreams() {
+        val arr = JSONArray()
+            .put(JSONObject().put("name", "MediaFusion | ElfHosted TB ⚡️ 4K").put("description", "📂 Dune.Part.Two.2024.2160p.WEB-DL.DV.HDR.DDP5.1.Atmos.H.265-FLUX\n💾 18.4 GB 👤 412\n🔗 TorrentGalaxy")
+                .put("url", "https://mediafusion.example/streaming_provider/abc/playback/xyz"))
+            .put(JSONObject().put("name", "MediaFusion | ElfHosted TB ⏳ 1080p").put("description", "📂 Dune.Part.Two.2024.1080p.BluRay.x264-SPARKS\n💾 9.1 GB 👤 88")
+                .put("url", "https://mediafusion.example/streaming_provider/abc/playback/def"))
+        val l = StremioAddon.parseStreams(arr, "MediaFusion")
+        assertEquals("Dune.Part.Two.2024.2160p.WEB-DL.DV.HDR.DDP5.1.Atmos.H.265-FLUX", l[0].title)
+        assertEquals(true, l[0].instant); assertEquals(412, l[0].seeders); assertEquals(2160, l[0].release.height); assertEquals(Release.Audio.ATMOS, l[0].release.audio)
+        assertEquals(false, l[1].instant)
+        assertEquals("FLUX", l[0].release.group)
+    }
+
     @Test fun readsSkipTimes() {
         val s = SkipTimes.parseTheIntroDb(JSONObject("""{"tvdb_id":81189,"type":"tv","season":1,"episode":2,"intro":[{"start_ms":314499,"end_ms":331115}],"credits":[{"start_ms":2848491,"end_ms":null}]}"""))
         assertEquals(314499L..331115L, s.intro.first())

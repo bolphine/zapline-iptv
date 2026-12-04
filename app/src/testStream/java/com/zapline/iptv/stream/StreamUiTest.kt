@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.zapline.iptv.player.PlayQueue
@@ -178,6 +180,30 @@ class StreamUiTest {
             val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(android.graphics.Canvas(b))
             File("build/streamshots/07-player.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+        // VLC-style: slide up on the right of the picture raises the volume.
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 2, 0)
+        val before = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        // Close the browsing screen so the player is the only window.
+        scenario.close()
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput {
+            swipe(androidx.compose.ui.geometry.Offset(width * 0.85f, 600f), androidx.compose.ui.geometry.Offset(width * 0.85f, 120f), 400)
+        }
+        compose.waitForIdle()
+        assertTrue("volume went up", am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > before)
+
+        // Leaving the app pauses and keeps the player; coming back carries on with the same one.
+        fun pane(a: PlayerActivity): com.zapline.iptv.player.Pane {
+            val f = PlayerActivity::class.java.getDeclaredField("host").apply { isAccessible = true }
+            return (f.get(a) as com.zapline.iptv.player.PlayerHost).main
+        }
+        var exo: Any? = null
+        player.onActivity { exo = pane(it).player }
+        player.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        player.onActivity { a -> assertTrue("parked", pane(a).parked); assertTrue(pane(a).player === exo) }
+        player.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        player.onActivity { a -> assertTrue("unparked", !pane(a).parked); assertTrue("same player kept", pane(a).player === exo) }
         player.close()
     }
 }
