@@ -204,6 +204,20 @@ class StreamUiTest {
         player.onActivity { a -> assertTrue("parked", pane(a).parked); assertTrue(pane(a).player === exo) }
         player.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         player.onActivity { a -> assertTrue("unparked", !pane(a).parked); assertTrue("same player kept", pane(a).player === exo) }
+
+        // Vertical (upright full-screen) view has the same gestures.
+        player.onActivity { a ->
+            val f = PlayerActivity::class.java.getDeclaredField("host").apply { isAccessible = true }
+            (f.get(a) as com.zapline.iptv.player.PlayerHost).surf = true
+        }
+        compose.waitForIdle()
+        waitFor("vertical view") { has("Leave vertical view", substring = false) || compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Leave vertical view")).fetchSemanticsNodes().isNotEmpty() }
+        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 2, 0)
+        compose.onRoot().performTouchInput {
+            swipe(androidx.compose.ui.geometry.Offset(width * 0.8f, height * 0.7f), androidx.compose.ui.geometry.Offset(width * 0.8f, height * 0.3f), 400)
+        }
+        compose.waitForIdle()
+        assertTrue("volume went up in vertical view", am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > 2)
         player.close()
     }
 }

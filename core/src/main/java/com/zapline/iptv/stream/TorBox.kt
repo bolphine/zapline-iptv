@@ -96,7 +96,10 @@ class TorBox(
      */
     suspend fun resolve(s: Source, season: Int?, episode: Int?, maxWaitMs: Long = 20 * 60_000L, status: (String) -> Unit = {}): Playable {
         return when (s.kind) {
-            Source.Kind.DIRECT -> Playable(s.url!!, s.title, s.sizeBytes, s.headers)
+            Source.Kind.DIRECT -> {
+                status("Getting the link from ${s.origin}…")
+                followRedirects(s.url!!, s.headers).let { (url, size) -> Playable(url, s.title, size.takeIf { it > 0 } ?: s.sizeBytes, s.headers) }
+            }
             Source.Kind.TORRENT -> {
                 val magnet = s.magnet ?: s.hash?.let { "magnet:?xt=urn:btih:$it" } ?: throw TorBoxException("This source has no torrent link.")
                 status(if (s.cached == true) "Getting it from TorBox…" else "Adding to TorBox…")
@@ -112,6 +115,25 @@ class TorBox(
                 if (id < 0) throw TorBoxException("TorBox didn't return a download for this post.")
                 fileLink("usenet", "usenet_id", id, season, episode, null, maxWaitMs, status)
             }
+        }
+    }
+
+    /**
+     * Addon links (MediaFusion, Torrentio…) are usually redirects: the addon looks the file up on TorBox and then
+     * points at TorBox's server. Following that once here means the player talks to TorBox directly, so every
+     * jump in the file (resuming, seeking) skips the trip through the addon. Also catches dead links before playing.
+     * Returns the final link and the file size when the server says.
+     */
+    suspend fun followRedirects(url: String, headers: Map<String, String> = emptyMap()): Pair<String, Long> = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url).header("Range", "bytes=0-0").header("User-Agent", "ZaplineStream/1.0")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }.get().build()
+        val client = http.newBuilder().followRedirects(true).followSslRedirects(true).readTimeout(30, TimeUnit.SECONDS).build()
+        client.newCall(req).execute().use { r ->
+            if (r.code >= 400) throw TorBoxException("This source didn't open (HTTP ${r.code}).")
+            val type = r.header("Content-Type").orEmpty()
+            if (type.startsWith("text/html") || type.startsWith("application/json")) throw TorBoxException("This source didn't give a video.")
+            val size = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+            r.request.url.toString() to size
         }
     }
 

@@ -201,6 +201,27 @@ class TorBoxTest {
         assertTrue(e is NoSourcesConfigured)
     }
 
+    @Test fun addonRedirectsAreFollowedOnce() = runBlocking {
+        var addonHits = 0
+        val s = server { r ->
+            when {
+                r.path!!.startsWith("/playback/") -> { addonHits++; MockResponse().setResponseCode(302).setHeader("Location", "/cdn/file.mkv") }
+                r.path!!.startsWith("/cdn/file.mkv") -> { assertEquals("bytes=0-0", r.getHeader("Range")); MockResponse().setResponseCode(206).setHeader("Content-Type", "video/x-matroska").setHeader("Content-Range", "bytes 0-0/58000000000").setBody("x") }
+                r.path!!.startsWith("/dead") -> MockResponse().setResponseCode(404)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val base = s.url("/").toString().removeSuffix("/")
+        val tb = TorBox({ "k" }, api = "$base/v1/api")
+        val p = tb.resolve(Source("Film.2024.2160p", kind = Source.Kind.DIRECT, url = "$base/playback/abc", origin = "MediaFusion"), null, null)
+        assertEquals("$base/cdn/file.mkv", p.url)
+        assertEquals(58_000_000_000L, p.sizeBytes)
+        assertEquals(1, addonHits)
+        val e = runCatching { tb.resolve(Source("x", kind = Source.Kind.DIRECT, url = "$base/dead"), null, null) }.exceptionOrNull()
+        assertEquals("This source didn't open (HTTP 404).", e?.message)
+        s.shutdown()
+    }
+
     @Test fun explainsABadKey() = runBlocking {
         val s = server { MockResponse().setResponseCode(403).setBody("""{"success":false,"error":"BAD_TOKEN","detail":"Invalid token","data":null}""") }
         val base = s.url("/").toString().removeSuffix("/")

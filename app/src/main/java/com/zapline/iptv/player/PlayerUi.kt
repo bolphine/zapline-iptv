@@ -387,7 +387,7 @@ private enum class Drag { NONE, IGNORE, BRIGHTNESS, VOLUME, SEEK, ZAP, PAN, ZOOM
  * - pinch: zoom the picture (snaps to "fill screen"), drag to move it while zoomed
  */
 @Composable
-private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, edgeGestures: Boolean, pinch: Boolean = false, onTouch: () -> Unit) {
+private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, edgeGestures: Boolean, pinch: Boolean = false, maxZoom: Float = 4f, onTouch: () -> Unit) {
     val density = LocalDensity.current
     val zapThreshold = with(density) { 70.dp.toPx() }
     val locked = host.locked
@@ -421,7 +421,7 @@ private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, e
                     },
                 )
             }
-            .pointerInput(locked, edgeGestures, pinch, pane.items.size, pane.isVod) {
+            .pointerInput(locked, edgeGestures, pinch, pane.items.size, pane.isVod, maxZoom) {
                 if (locked) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -439,8 +439,8 @@ private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, e
                         if (pinch && pressed.size >= 2) {
                             if (mode != Drag.ZOOM) { mode = Drag.ZOOM; host.gesture = null }
                             val z = ev.calculateZoom(); val pn = ev.calculatePan()
-                            host.zoom = (host.zoom * z).coerceIn(1f, 4f)
-                            host.pan = clampPan(host.pan + pn, host.zoom, w, h)
+                            host.zoom = (host.zoom * z).coerceIn(1f, maxZoom)
+                            host.pan = clampPan(pane, host.pan + pn, host.zoom, w, h)
                             host.dragHint = "Zoom ${(host.zoom * 100).toInt()}%"
                             ev.changes.forEach { it.consume() }
                             continue
@@ -489,7 +489,7 @@ private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, e
                                 val d = seekTo - seekFrom
                                 host.dragHint = (if (d >= 0) "+" else "−") + Pane.formatTime(abs(d)) + "   " + Pane.formatTime(seekTo) + " / " + Pane.formatTime(dur)
                             }
-                            Drag.PAN -> host.pan = clampPan(host.pan + ch.positionChange(), host.zoom, w, h)
+                            Drag.PAN -> host.pan = clampPan(pane, host.pan + ch.positionChange(), host.zoom, w, h)
                             else -> {}
                         }
                         if (mode != Drag.NONE && mode != Drag.IGNORE) ch.consume()
@@ -502,7 +502,7 @@ private fun GestureLayer(host: PlayerHost, actions: PlayerActions, pane: Pane, e
                             val fill = fillScale(pane, w, h)
                             when {
                                 host.zoom < 1.08f -> { host.zoom = 1f; host.pan = Offset.Zero; pane.status = "Whole picture" }
-                                fill != null && abs(host.zoom - fill) < fill * 0.1f -> { host.zoom = fill; host.pan = clampPan(host.pan, fill, w, h); pane.status = "Fill screen" }
+                                fill != null && abs(host.zoom - fill) < fill * 0.1f -> { host.zoom = fill; host.pan = clampPan(pane, host.pan, fill, w, h); pane.status = "Fill screen" }
                             }
                         }
                         else -> {}
@@ -523,9 +523,18 @@ private fun fillScale(pane: Pane, w: Float, h: Float): Float? {
     return if (vr > sr) vr / sr else sr / vr
 }
 
-/** Keeps a zoomed picture covering the screen edge to edge while it's moved. */
-private fun clampPan(p: Offset, zoom: Float, w: Float, h: Float): Offset {
-    val mx = (w * (zoom - 1f)) / 2f; val my = (h * (zoom - 1f)) / 2f
+/**
+ * Keeps a zoomed picture from being dragged off into empty space: it can move only as far as its edges
+ * reach past the screen's. Works for full screen and for the upright view (where the picture is a band).
+ */
+private fun clampPan(pane: Pane, p: Offset, zoom: Float, w: Float, h: Float): Offset {
+    if (zoom <= 1.01f) return Offset.Zero
+    val vs = pane.player?.videoSize
+    val vr = if (vs != null && vs.width > 0 && vs.height > 0) vs.width * vs.pixelWidthHeightRatio / vs.height else w / h
+    // Size of the picture when fitted, before zooming.
+    val fw = if (vr > w / h) w else h * vr
+    val fh = if (vr > w / h) w / vr else h
+    val mx = ((fw * zoom - w) / 2f).coerceAtLeast(0f); val my = ((fh * zoom - h) / 2f).coerceAtLeast(0f)
     return Offset(p.x.coerceIn(-mx, mx), p.y.coerceIn(-my, my))
 }
 
@@ -1222,16 +1231,19 @@ private fun SurfMode(host: PlayerHost, actions: PlayerActions) {
 @Composable
 private fun VerticalVodView(host: PlayerHost, actions: PlayerActions) {
     val pane = host.main
-    var overlay by remember { mutableStateOf(true) }
+    val overlay = host.controls
     var touch by remember { mutableIntStateOf(0) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
+    val zoom = host.zoom
     var view by remember { mutableStateOf<PlayerView?>(null) }
+    // Zoom here means something different from full screen's: start each visit unzoomed.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        host.zoom = 1f; host.pan = Offset.Zero; host.controls = true
+        onDispose { host.zoom = 1f; host.pan = Offset.Zero }
+    }
 
     LaunchedEffect(overlay, touch, pane.playing, host.panel) {
-        if (overlay && pane.playing && host.panel == Panel.NONE) { delay(4_000); overlay = false }
+        if (overlay && pane.playing && host.panel == Panel.NONE) { delay(4_000); host.controls = false }
     }
-    LaunchedEffect(overlay) { host.controls = overlay }   // keeps the seek bar's position updating
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
         // Most zoom that's useful: enough for a 16:9 picture to fill the screen's height.
@@ -1241,35 +1253,13 @@ private fun VerticalVodView(host: PlayerHost, actions: PlayerActions) {
             pane, host, Modifier.fillMaxSize(), resizeOverride = 0, texture = true, ambient = host.ambient,
             onView = { view = it },
             videoModifier = Modifier.graphicsLayer {
-                scaleX = zoom; scaleY = zoom
-                translationX = pan.x; translationY = pan.y
+                scaleX = host.zoom; scaleY = host.zoom
+                translationX = host.pan.x; translationY = host.pan.y
             },
         )
-        // Gestures: tap for controls, double-tap to skip, pinch to zoom, drag to pan while zoomed.
-        Box(
-            Modifier.fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { overlay = !overlay; touch++ },
-                        onDoubleTap = { off ->
-                            val p = pane.player ?: return@detectTapGestures
-                            if (off.x < size.width / 2) { p.seekBack(); pane.status = "Back 10 seconds" } else { p.seekForward(); pane.status = "Forward 10 seconds" }
-                        },
-                    )
-                }
-                .pointerInput(maxZoom) {
-                    detectTransformGestures { _, panChange, zoomChange, _ ->
-                        val z = (zoom * zoomChange).coerceIn(1f, maxZoom)
-                        // Keep the picture covering the area it can: no dragging it off into empty space.
-                        val limX = (w * z - w) / 2f
-                        val limY = ((w * 9f / 16f) * z - h).coerceAtLeast(0f) / 2f
-                        val next = pan + panChange
-                        zoom = z
-                        pan = if (z <= 1.01f) Offset.Zero else Offset(next.x.coerceIn(-limX, limX), next.y.coerceIn(-limY, limY))
-                        touch++
-                    }
-                },
-        )
+        // Same gestures as full screen: brightness / volume on the left / right half, sideways to seek, hold for 2×,
+        // double-tap to skip, pinch to zoom (snaps to filling the screen's height) and drag to move while zoomed.
+        GestureLayer(host, actions, pane, edgeGestures = host.prefs.gestures, pinch = true, maxZoom = maxZoom) { touch++ }
 
         AnimatedVisibility(overlay, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
@@ -1290,7 +1280,7 @@ private fun VerticalVodView(host: PlayerHost, actions: PlayerActions) {
                     RailButton(Icons.Default.BlurOn, if (host.ambient) "Turn ambient background off" else "Turn ambient background on", lit = host.ambient) {
                         host.updateAmbient(!host.ambient); touch++
                     }
-                    if (zoom > 1.01f) RailButton(Icons.Default.ZoomOutMap, "Reset zoom") { zoom = 1f; pan = Offset.Zero; touch++ }
+                    if (zoom > 1.01f) RailButton(Icons.Default.ZoomOutMap, "Reset zoom") { host.zoom = 1f; host.pan = Offset.Zero; touch++ }
                     RailButton(Icons.Default.PictureInPictureAlt, "Mini player") { actions.enterPip() }
                 }
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing)
@@ -1301,8 +1291,9 @@ private fun VerticalVodView(host: PlayerHost, actions: PlayerActions) {
                 }
             }
         }
-        // Zoom level while pinching, so it's clear how much is being cropped.
-        if (zoom > 1.01f && !overlay) {
+        GestureIndicator(host, Modifier.align(Alignment.Center))
+        // Zoom level, so it's clear how much is being cropped.
+        if (zoom > 1.01f && !overlay && host.dragHint == null) {
             Text("${(zoom * 100).toInt()}%", Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 16.dp)
                 .clip(RoundedCornerShape(12.dp)).background(Scrim).padding(horizontal = 12.dp, vertical = 6.dp),
                 color = OnVideo, style = MaterialTheme.typography.labelLarge)

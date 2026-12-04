@@ -82,6 +82,32 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     val hooked: Boolean get() = hook != null
     private var scopeAlive = true
 
+    // ---- resuming ----
+    /** Where this file should have opened (ms), until it's confirmed it got there. */
+    private var resumeTarget = 0L
+    private var resumeFallbackTried = false
+
+    /**
+     * Some files can't be jumped into (no seek index): the player opens them at the start. Rather than lose your
+     * place, try the next source once, still aiming for the same spot.
+     */
+    private fun checkResumeLanded() {
+        val target = resumeTarget
+        if (target <= 0) return
+        resumeTarget = 0
+        val p = player ?: return
+        val landed = p.isCurrentMediaItemSeekable && p.currentPosition > target - 60_000
+        if (landed) return
+        val n = entry?.variants?.size ?: 0
+        if (!resumeFallbackTried && variantIndex + 1 < n && hooked) {
+            resumeFallbackTried = true
+            status = "This file can't jump to ${formatTime(target)}. Trying another source…"
+            playVariant(variantIndex + 1)
+        } else {
+            status = "This file can't jump ahead, so it started from the beginning."
+        }
+    }
+
     // ---- leaving the app and coming back ----
     /** Paused in the background with everything kept (films and episodes), so coming back carries on instantly. */
     var parked = false; private set
@@ -182,6 +208,12 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         if (!scopeAlive) { scope = MainScope(); scopeAlive = true }
         AudioSync.watch(ctx)
         val p = ExoPlayer.Builder(ctx, AudioSync.renderersFactory(ctx))
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    // Start as soon as 1.5 s is in after opening or a jump (default 2.5 s / 5 s), keep up to a minute ahead.
+                    .setBufferDurationsMs(20_000, 60_000, 1_500, 3_000)
+                    .build()
+            )
             .setAudioAttributes(AudioAttributes.DEFAULT, slot == 0)   // only the main pane takes audio focus
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
@@ -199,6 +231,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
+                    checkResumeLanded()
                     error = null
                     if (authStage > 0) status = null
                     // Another player identity got in: use it for this provider from now on.
@@ -242,6 +275,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     /** Starts entry [i] from its best version. */
     fun play(i: Int, recordRecent: Boolean = true) {
         if (items.isEmpty()) return
+        resumeFallbackTried = false
         clearBusy(); busyRetries = 0
         saveProgress()
         index = i.coerceIn(0, items.size - 1)
@@ -270,7 +304,10 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         }
         if (p.playbackState == Player.STATE_BUFFERING) {
             healthySince = 0
-            if (stallSince == 0L) stallSince = now else if (now - stallSince > 12_000) reconnect()
+            // Films: opening deep into a big file (reading its index at the end, then jumping) can take a while on a
+            // slow server; don't mistake that for a frozen stream. Live: 12 s of buffering means it's stuck.
+            val limit = if (isVod) 45_000L else 12_000L
+            if (stallSince == 0L) stallSince = now else if (now - stallSince > limit) reconnect()
             return
         }
         stallSince = 0
@@ -468,6 +505,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 val p = player ?: return@launch
                 useHls = looksLikeHls(ch.url)
                 val src = buildSource(ctx, ch, useHls, res.subtitles)
+                resumeTarget = res.resumeMs
                 if (res.resumeMs > 0) { p.setMediaSource(src, res.resumeMs); status = "Resuming from ${formatTime(res.resumeMs)}" } else p.setMediaSource(src)
                 p.prepare()
                 p.playWhenReady = !resumePaused
