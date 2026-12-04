@@ -20,6 +20,13 @@ class StreamActivity : ComponentActivity() {
     private val vm: StreamViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Installers' "Open" button and some launchers start this (phone) screen even on a TV: hand over to the TV one.
+        if (StreamApp.isTv(this)) {
+            super.onCreate(savedInstanceState)
+            startActivity(Intent(this, com.zapline.iptv.stream.tv.TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish()
+            return
+        }
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         Palette.setAccent(androidx.compose.ui.graphics.Color(vm.settings.accent))

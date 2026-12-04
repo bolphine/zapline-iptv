@@ -4,6 +4,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,12 +70,21 @@ fun TvPlayerScreen(ui: TvPlayerState, onView: (PlayerView) -> Unit, onExit: () -
     val host = ui.host
     val pane = host.main
     val playFocus = remember { FocusRequester() }
+    val barFocus = remember { FocusRequester() }
     // Controls fade after a few seconds without a key press while playing.
     LaunchedEffect(ui.controls, ui.lastKey, pane.playing, ui.panel) {
-        if (ui.controls && pane.playing && ui.panel == TvPanel.NONE) { delay(5_000); ui.controls = false }
+        if (ui.controls && pane.playing && ui.panel == TvPanel.NONE && ui.scrubTo == null) { delay(5_000); ui.controls = false }
     }
-    LaunchedEffect(ui.controls) { if (ui.controls) playFocus.focusSoon() }
-    LaunchedEffect(ui.seekHint) { if (ui.seekHint != null) { delay(1_500); ui.seekHint = null } }
+    // Controls open on the progress bar for films and episodes, so left/right scrub straight away.
+    // (Re-checked once the video has loaded: until then there is no bar, and focus starts on Play.)
+    val seekable by produceState(false, pane.player) {
+        while (true) { value = pane.isVod && (pane.player?.duration ?: 0L) > 0; delay(400) }
+    }
+    LaunchedEffect(ui.controls, seekable) {
+        if (!ui.controls) { ui.barFocused = false; return@LaunchedEffect }
+        if (seekable) barFocus.focusSoon() else playFocus.focusSoon()
+    }
+    LaunchedEffect(ui.seekHint, ui.scrubTo) { if (ui.seekHint != null && ui.scrubTo == null) { delay(1_500); ui.seekHint = null } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         VideoSurface(pane, host, Modifier.fillMaxSize(), onView = onView, ambient = false)
@@ -83,7 +97,7 @@ fun TvPlayerScreen(ui: TvPlayerState, onView: (PlayerView) -> Unit, onExit: () -
                     pane.resolved?.channel?.name?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = Palette.TallyText, maxLines = 1) }
                 }
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 48.dp, vertical = 36.dp)) {
-                    TvProgress(pane, ui.controls)
+                    TvProgress(pane, ui, barFocus)
                     Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         TvRound(if (pane.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (pane.playing) "Pause" else "Play", playFocus) { pane.togglePlay() }
                         if (pane.isVod) {
@@ -111,18 +125,36 @@ fun TvPlayerScreen(ui: TvPlayerState, onView: (PlayerView) -> Unit, onExit: () -
 }
 
 @Composable
-private fun TvProgress(pane: Pane, active: Boolean) {
-    val pos by produceState(0L to 0L, pane.player, active) {
-        while (true) { val p = pane.player; value = (p?.currentPosition ?: 0L) to (p?.duration?.takeIf { it > 0 } ?: 0L); delay(500) }
+private fun TvProgress(pane: Pane, ui: TvPlayerState, focus: FocusRequester) {
+    val pos by produceState(0L to 0L, pane.player, ui.controls) {
+        while (true) { val p = pane.player; value = (p?.currentPosition ?: 0L) to (p?.duration?.takeIf { it > 0 } ?: 0L); delay(250) }
     }
     if (!pane.isVod || pos.second <= 0) return
+    val target = ui.scrubTo
+    val shown = target ?: pos.first
+    val f = ui.barFocused
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(Pane.formatTime(pos.first), color = Color.White, style = MaterialTheme.typography.titleSmall)
-        Box(Modifier.weight(1f).padding(horizontal = 16.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x44FFFFFF))) {
-            Box(Modifier.fillMaxWidth((pos.first.toFloat() / pos.second).coerceIn(0f, 1f)).fillMaxHeight().background(Palette.Tally))
+        Text(Pane.formatTime(shown), color = if (target != null) Palette.Tally else Color.White, style = MaterialTheme.typography.titleSmall)
+        BoxWithConstraints(
+            Modifier.weight(1f).padding(horizontal = 16.dp).height(28.dp)
+                .onFocusChanged { ui.barFocused = it.isFocused }
+                .focusRequester(focus)
+                .focusable(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val w = maxWidth
+            val played = (pos.first.toFloat() / pos.second).coerceIn(0f, 1f)
+            val at = (shown.toFloat() / pos.second).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().height(if (f) 10.dp else 6.dp).clip(RoundedCornerShape(5.dp)).background(Color(0x44FFFFFF))) {
+                Box(Modifier.fillMaxWidth(played).fillMaxHeight().background(if (target != null) Color(0x99FFFFFF) else Palette.Tally))
+                if (target != null) Box(Modifier.fillMaxWidth(at).fillMaxHeight().background(Palette.Tally.copy(alpha = 0.85f)))
+            }
+            if (f) Box(Modifier.offset(x = (w * at - 11.dp).coerceAtLeast(0.dp)).size(22.dp).clip(CircleShape).background(Color.White))
         }
         Text(Pane.formatTime(pos.second), color = Color.White, style = MaterialTheme.typography.titleSmall)
     }
+    if (f) Text(if (target != null) "OK to jump now  ·  Back to cancel" else "◀ ▶ to scrub  ·  hold to go faster  ·  OK to pause",
+        Modifier.padding(top = 6.dp), color = Palette.Muted, style = MaterialTheme.typography.labelMedium)
 }
 
 @Composable

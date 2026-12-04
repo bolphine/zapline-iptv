@@ -166,6 +166,15 @@ class TvUiTest {
         val p = ActivityScenario.launch(TvPlayerActivity::class.java)
         waitFor("player controls") { has("Audio") && has("Subtitles") }
         shot(p, "tv-05-player", 2500)
+        // Remote keys on the player don't crash it, whether or not anything is playing yet.
+        p.onActivity { a ->
+            for (k in listOf(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_BACK)) {
+                a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+                a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+            }
+        }
+        shot(p, "tv-06-player-keys", 1500)
         p.close()
         server.shutdown()
     }

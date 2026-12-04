@@ -23,6 +23,7 @@ class StreamApp : Application(), ImageLoaderFactory {
     companion object {
         fun isTv(ctx: Context): Boolean =
             (ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-                ctx.packageManager.hasSystemFeature("android.software.leanback")
+                ctx.packageManager.hasSystemFeature("android.software.leanback") ||
+                ctx.packageManager.hasSystemFeature("android.hardware.type.television")
     }
 }
