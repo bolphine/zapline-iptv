@@ -6,6 +6,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
+class NoSourcesConfigured : IllegalStateException("Add a source in Settings: paste a Stremio addon link set up with your TorBox key (Torrentio, Comet, MediaFusion, AIOStreams…).")
+
 /** The sources found for one film or episode, ranked. */
 data class SourceList(
     val ranked: List<Picker.Ranked>,
@@ -27,15 +29,15 @@ data class Target(val detail: TitleDetail, val episode: Episode?) {
 }
 
 /**
- * Finds sources from TorBox and any added addons in parallel, ranks them, and gets the top pick's link ready
- * ahead of time so pressing Play starts at once.
+ * Finds sources from the user's addons in parallel, asks TorBox which torrents it already has, ranks them, and
+ * gets the top pick's link ready ahead of time so pressing Play starts at once.
+ * (TorBox retired its own search API in 2026, so finding sources is the addons' job; TorBox does the rest.)
  */
 class StreamEngine(
     val torbox: TorBox,
     private val addons: () -> List<StremioAddon>,
     private val rules: () -> PickRules,
     private val library: Library?,
-    private val usenet: () -> Boolean = { true },
 ) {
     private val found = ConcurrentHashMap<String, SourceList>()
     private val links = ConcurrentHashMap<String, Pair<Playable, Long>>()
@@ -44,18 +46,17 @@ class StreamEngine(
     suspend fun sources(t: Target, refresh: Boolean = false): SourceList {
         if (!refresh) found[t.key]?.takeIf { System.currentTimeMillis() - it.fetchedAt < 15 * 60_000L }?.let { return it }
         val notes = ArrayList<String>()
+        val list = addons()
+        if (list.isEmpty()) throw NoSourcesConfigured()
         val all = coroutineScope {
-            val tb = async {
-                try { torbox.search(t.title.id, t.season, t.ep, usenet()) } catch (e: Exception) { synchronized(notes) { notes += "TorBox search: ${e.message}" }; emptyList() }
-            }
-            val ad = addons().map { a ->
+            val ad = list.map { a ->
                 async {
                     withTimeoutOrNull(12_000) {
                         try { a.streams(t.title.type, t.title.id, t.season, t.ep) } catch (e: Exception) { synchronized(notes) { notes += "${a.name}: ${e.message ?: "no answer"}" }; emptyList() }
                     } ?: run { synchronized(notes) { notes += "${a.name} took too long" }; emptyList() }
                 }
             }
-            tb.await() + ad.awaitAll().flatten()
+            ad.awaitAll().flatten()
         }
         // Torrents from addons don't say whether TorBox has them: ask.
         val unknown = all.filter { it.kind == Source.Kind.TORRENT && it.cached == null && it.hash != null }.map { it.hash!! }
@@ -87,7 +88,7 @@ class StreamEngine(
     /** Gets the best instant source's link ready in the background. Never adds anything that would need downloading. */
     suspend fun prepare(t: Target): Playable? {
         val best = sources(t).best ?: return null
-        if (best.cached != true && !best.owned && best.kind != Source.Kind.DIRECT) return null
+        if (!best.instant) return null
         return try { link(best, t) } catch (_: Exception) { null }
     }
 }

@@ -19,7 +19,6 @@ class StreamSettings(ctx: Context) {
     /** Connection speed to stay under, Mb/s (0 = no limit). */
     var maxMbps: Int get() = p.getInt("maxMbps", 80); set(v) = p.edit().putInt("maxMbps", v).apply()
     var allowUncached: Boolean get() = p.getBoolean("allowUncached", true); set(v) = p.edit().putBoolean("allowUncached", v).apply()
-    var usenet: Boolean get() = p.getBoolean("usenet", true); set(v) = p.edit().putBoolean("usenet", v).apply()
     var minSeeders: Int get() = p.getInt("minSeeders", 3); set(v) = p.edit().putInt("minSeeders", v).apply()
     var autoSkip: Boolean get() = p.getBoolean("autoSkip", false); set(v) = p.edit().putBoolean("autoSkip", v).apply()
     var prepareAhead: Boolean get() = p.getBoolean("prepareAhead", true); set(v) = p.edit().putBoolean("prepareAhead", v).apply()

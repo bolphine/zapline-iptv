@@ -1,8 +1,6 @@
 package com.zapline.iptv.stream
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -18,15 +16,11 @@ class TorBoxException(message: String, val code: String? = null) : IOException(m
 /** Something the player can open: a direct link with what we know about the file. */
 data class Playable(val url: String, val fileName: String, val sizeBytes: Long, val headers: Map<String, String> = emptyMap())
 
-/**
- * TorBox: its search API finds torrents and Usenet posts by IMDb ID (and says which are cached), and its main
- * API adds them to the account and hands back a direct link. No other services needed.
- */
+/** TorBox's main API: which torrents it already has, adding them to the account, and direct links to the files. */
 class TorBox(
     private val key: () -> String,
     private val http: OkHttpClient = defaultClient,
     private val api: String = "https://api.torbox.app/v1/api",
-    private val searchApi: String = "https://search-api.torbox.app",
 ) {
     companion object {
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
@@ -78,41 +72,7 @@ class TorBox(
         return Account(d.optString("email"), d.optInt("plan", -1), d.optString("premium_expires_at").takeIf { it.isNotBlank() && it != "null" })
     }
 
-    // ------------------------------------------------------------------------------------------ search
-
-    /** Torrents and Usenet posts for a film ([season] null) or an episode, with cache status. */
-    suspend fun search(imdb: String, season: Int? = null, episode: Int? = null, usenet: Boolean = true): List<Source> = coroutineScope {
-        val q = buildString {
-            append("?metadata=false&check_cache=true&check_owned=true")
-            if (season != null) append("&season=$season")
-            if (episode != null) append("&episode=$episode")
-        }
-        val t = async { runCatching { parseSearch(get("$searchApi/torrents/imdb:$imdb$q"), "torrents", Source.Kind.TORRENT) } }
-        val u = if (usenet) async { runCatching { parseSearch(get("$searchApi/usenet/imdb:$imdb$q"), "nzbs", Source.Kind.USENET) } } else null
-        val tr = t.await(); val ur = u?.await()
-        if (tr.isFailure && (ur == null || ur.isFailure)) throw tr.exceptionOrNull()!!
-        tr.getOrDefault(emptyList()) + (ur?.getOrDefault(emptyList()) ?: emptyList())
-    }
-
-    internal fun parseSearch(j: JSONObject, field: String, kind: Source.Kind): List<Source> {
-        val arr = j.optJSONObject("data")?.optJSONArray(field) ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val title = o.optString("raw_title").ifBlank { o.optString("title") }.ifBlank { return@mapNotNull null }
-            Source(
-                title = title,
-                sizeBytes = o.optLong("size", 0),
-                seeders = o.optInt("last_known_seeders", -1),
-                cached = if (o.has("cached")) o.optBoolean("cached") else null,
-                owned = o.optBoolean("owned", false),
-                kind = kind,
-                hash = o.optString("hash").takeIf { it.isNotBlank() && it != "null" },
-                magnet = o.optString("magnet").takeIf { it.startsWith("magnet:") },
-                nzb = o.optString("nzb").takeIf { it.startsWith("http") },
-                origin = o.optString("tracker").takeIf { it.isNotBlank() && it != "null" }?.let { "TorBox · $it" } ?: "TorBox",
-            )
-        }.filter { it.kind != Source.Kind.USENET || it.nzb != null }
-    }
+    // ------------------------------------------------------------------------------------------ cache
 
     /** Which of [hashes] TorBox already has (for sources from other addons). */
     suspend fun cachedHashes(hashes: Collection<String>): Set<String> {

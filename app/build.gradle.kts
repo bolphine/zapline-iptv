@@ -12,8 +12,8 @@ val keyProps = Properties().apply {
 // Versions of the two apps (the release workflows read these lines).
 val iptvVersion = "2.2"
 val iptvVersionCode = 19
-val streamVersion = "1.0"
-val streamVersionCode = 1
+val streamVersion = "1.1"
+val streamVersionCode = 2
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 

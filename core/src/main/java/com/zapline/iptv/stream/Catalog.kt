@@ -155,8 +155,8 @@ class StremioAddon(val manifestUrl: String, private val http: OkHttpClient = Tor
             val seeds = Regex("👤\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: -1
             val name = o.str("name").orEmpty()
             val cachedMark = when {
-                Regex("\\[[A-Z]{2,3}\\+\\]|⚡|instant|cached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> true
-                Regex("\\[[A-Z]{2,3} download\\]|⏳|uncached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> false
+                Regex("\\[[A-Z]{2,3} download\\]|⏳|⬇|uncached|not cached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> false
+                Regex("\\[[A-Z]{2,3}\\+\\]|⚡|instant|\\bcached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> true
                 else -> null
             }
             val url = o.str("url")

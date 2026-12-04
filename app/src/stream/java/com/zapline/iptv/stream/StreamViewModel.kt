@@ -39,10 +39,9 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     val cinemeta = Cinemeta()
     private var addonCache: Pair<List<String>, List<StremioAddon>>? = null
     // Tests point these at a local fake TorBox.
-    val torbox = TorBox({ settings.torboxKey },
-        api = System.getProperty("zapline.torbox.api") ?: "https://api.torbox.app/v1/api",
-        searchApi = System.getProperty("zapline.torbox.search") ?: "https://search-api.torbox.app")
-    val engine = StreamEngine(torbox, ::addons, { settings.rules(device) }, library, { settings.usenet })
+    val torbox = TorBox({ settings.torboxKey }, api = System.getProperty("zapline.torbox.api") ?: "https://api.torbox.app/v1/api")
+    val engine = StreamEngine(torbox, ::addons, { settings.rules(device) }, library)
+    val hasSources = MutableStateFlow(settings.addons.isNotEmpty())
     val downloads = Downloads(app, settings)
     val playback = StreamPlayback(engine, library, settings, downloads = downloads).also { it.install() }
     /** Message from the last download request ("Downloading to your phone…"). */
@@ -83,9 +82,27 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val a = torbox.account()
             account.value = "${a.email} · ${a.planName}" + (a.expires?.let { " · until ${it.take(10)}" } ?: "")
-            if (a.plan == 0) accountError.value = "Searching needs a paid TorBox plan."
+            if (a.plan == 0) accountError.value = "Streaming needs a paid TorBox plan."
         } catch (e: Exception) { account.value = null; accountError.value = e.message ?: "Couldn't reach TorBox." }
     }
+
+    /** Checks and saves addon links; returns a problem to show, or null when all loaded. */
+    suspend fun saveAddons(text: String): String? {
+        val urls = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val problems = ArrayList<String>()
+        val good = urls.filter { u ->
+            if (!u.startsWith("http") && !u.startsWith("stremio://")) { problems += "Not a link: ${u.take(40)}"; return@filter false }
+            runCatching { StremioAddon(u).load() }.fold({ true }, { e -> problems += "${u.substringAfter("://").substringBefore('/')}: ${e.message ?: "didn't answer"}"; false })
+        }
+        settings.addons = good
+        addonCache = null
+        hasSources.value = good.isNotEmpty()
+        title.value?.let { if (it.sourcesError != null) loadSources(refresh = true) }
+        return problems.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    /** Names of the added addons, loaded from their manifests. */
+    suspend fun addonNames(): List<String> = addons().map { a -> runCatching { a.load().name }.getOrDefault(a.name) }
 
     // ------------------------------------------------------------------------------------------ home
 
@@ -183,6 +200,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         val st = title.value ?: return
         val d = st.detail ?: return
         if (settings.torboxKey.isBlank()) { title.value = st.copy(sourcesError = "Add your TorBox API key in Settings to watch."); return }
+        if (settings.addons.isEmpty()) { title.value = st.copy(sourcesError = NoSourcesConfigured().message); return }
         val target = Target(d, st.episode)
         title.value = st.copy(sourcesLoading = true, sourcesError = null, ready = false)
         viewModelScope.launch {
@@ -210,7 +228,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
             downloadNote.value = "Getting the link…"
             try {
                 val list = engine.sources(t)
-                val src = list.usable.firstOrNull { it.cached == true || it.owned || it.kind == Source.Kind.DIRECT } ?: list.best
+                val src = list.usable.firstOrNull { it.instant } ?: list.best
                     ?: throw IllegalStateException("No sources to download.")
                 val link = engine.link(src, t) { downloadNote.value = it }
                 downloads.start(t, link, src)

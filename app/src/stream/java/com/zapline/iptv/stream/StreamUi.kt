@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.zapline.iptv.ui.Accents
 import com.zapline.iptv.ui.Haptics
 import com.zapline.iptv.ui.Palette
@@ -104,7 +105,10 @@ private enum class Tab(val label: String, val icon: ImageVector) { HOME("Home", 
 fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
     val hasKey by vm.hasKey.collectAsState()
     var skippedSetup by rememberSaveable { mutableStateOf(false) }
+    val hasSources by vm.hasSources.collectAsState()
+    var skippedSources by rememberSaveable { mutableStateOf(false) }
     if (!hasKey && !skippedSetup) { SetupScreen(vm) { skippedSetup = true }; return }
+    if (hasKey && !hasSources && !skippedSources) { SourcesSetup(vm) { skippedSources = true }; return }
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     val title by vm.title.collectAsState()
 
@@ -411,7 +415,7 @@ private fun PlayArea(vm: StreamViewModel, st: TitleState, nav: StreamNav, onSour
                 st.sourcesLoading -> { CircularProgressIndicator(Modifier.size(14.dp), color = Palette.Tally, strokeWidth = 2.dp); Text("  Finding the best version…", style = MaterialTheme.typography.bodySmall, color = Palette.Muted) }
                 st.sourcesError != null -> Text(st.sourcesError, style = MaterialTheme.typography.bodySmall, color = Palette.Alert)
                 best != null -> {
-                    if (best.cached == true || best.owned || best.kind == Source.Kind.DIRECT) Icon(Icons.Default.Bolt, null, Modifier.size(16.dp), tint = Palette.Tally)
+                    if (best.instant) Icon(Icons.Default.Bolt, null, Modifier.size(16.dp), tint = Palette.Tally)
                     Text(" ${best.label()}", style = MaterialTheme.typography.bodySmall, color = Palette.TallyText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Text(if (st.ready) "  · ready" else "  · ${best.availability().lowercase()}", style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 1)
                 }
@@ -467,7 +471,7 @@ private fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, on
                 else -> {
                     val ok = list.ranked.filter { it.reason == null }.map { it.source }.filter { s ->
                         when (filter) {
-                            "Instant" -> s.cached == true || s.owned || s.kind == Source.Kind.DIRECT
+                            "Instant" -> s.instant
                             "4K" -> s.release.height >= 2000
                             "1080p" -> s.release.height in 1000..1999
                             else -> true
@@ -503,7 +507,7 @@ private fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, on
 
 @Composable
 private fun SourceRow(s: Source, best: Boolean, onClick: () -> Unit) {
-    val instant = s.cached == true || s.owned || s.kind == Source.Kind.DIRECT
+    val instant = s.instant
     Column(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp))
             .background(if (best) Palette.TallyDim else Palette.Dusk).clickable(onClick = onClick).padding(14.dp),
@@ -553,7 +557,7 @@ private fun SetupScreen(vm: StreamViewModel, onSkip: () -> Unit) {
         Text("Films and series through your TorBox account. Paste your API key to start.", Modifier.padding(top = 8.dp, bottom = 24.dp),
             style = MaterialTheme.typography.bodyLarge, color = Palette.Muted)
         Field(key, { key = it }, "TorBox API key", secret = true)
-        Text("Find it at torbox.app → Settings → API key. A paid plan is needed for searching.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Faint)
+        Text("Find it at torbox.app → Settings → API key. Streaming needs a paid plan.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Faint)
         err?.let { Text(it, Modifier.padding(top = 10.dp), color = Palette.Alert, style = MaterialTheme.typography.bodySmall) }
         acc?.let { Text("Connected: $it", Modifier.padding(top = 10.dp), color = Palette.TallyText, style = MaterialTheme.typography.bodySmall) }
         PrimaryButton("Continue", { vm.saveKey(key) }, Modifier.fillMaxWidth().padding(top = 20.dp), enabled = key.length >= 20)
@@ -584,6 +588,7 @@ private fun StreamSettingsScreen(vm: StreamViewModel) {
             acc?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TallyText) }
             err?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Alert) }
         }
+        Card("Sources") { SourcesEditor(vm) }
         Card("Picking a version") {
             Label("Highest resolution")
             Chips(listOf(2160 to "4K", 1080 to "1080p", 720 to "720p"), s.maxHeight) { s.maxHeight = it; ch() }
@@ -593,7 +598,6 @@ private fun StreamSettingsScreen(vm: StreamViewModel) {
             Label("Spoken language")
             Chips(listOf("en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian"), s.language) { s.language = it; ch() }
             Toggle("Allow sources that need downloading", "Only when nothing instant is available. TorBox downloads them first, which can take minutes.", s.allowUncached) { s.allowUncached = it; ch() }
-            Toggle("Include Usenet", "TorBox also searches Usenet. Often faster than torrents with few seeds.", s.usenet) { s.usenet = it; ch() }
             Toggle("Get the best version ready ahead", "Fetches the top instant pick's link when you open a title, so Play starts at once.", s.prepareAhead) { s.prepareAhead = it; ch() }
             Field(block, { block = it; s.blockWords = it }, "Words to avoid, comma separated (e.g. a release group)", Modifier.padding(top = 10.dp))
             Hint("This phone: ${vm.device.summary}. Dolby Vision-only files are avoided on phones that can't show them (wrong colours).")
@@ -602,12 +606,6 @@ private fun StreamSettingsScreen(vm: StreamViewModel) {
             Toggle("Skip intros and recaps automatically", "Otherwise a Skip button appears. Times come from TheIntroDB and IntroDB.", s.autoSkip) { s.autoSkip = it; ch() }
             Toggle("Subtitles", "English subtitles from OpenSubtitles are added to every film and episode.", s.subtitles) { s.subtitles = it; ch() }
             Hint("Audio out of sync? Open the player's settings: Audio sync is saved for each speaker and Bluetooth device.")
-        }
-        Card("Extra sources") {
-            Text("Stremio addon links (one per line), already set up with your debrid key: Torrentio, Comet, MediaFusion, AIOStreams… Their results are added to TorBox's own.",
-                style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
-            Field(addons, { addons = it }, "https://…/manifest.json", Modifier.padding(top = 10.dp), singleLine = false)
-            Row(Modifier.padding(top = 10.dp)) { Chip("Save addons", false) { s.addons = addons.lines() } }
         }
         Card("Colour") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -620,6 +618,47 @@ private fun StreamSettingsScreen(vm: StreamViewModel) {
         }
         Text("Zapline Stream · free software (GPL v3) · github.com/bolphine/zapline-iptv", Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall, color = Palette.Faint)
         Spacer(Modifier.height(40.dp))
+    }
+}
+
+/** Where sources come from: Stremio addon links already set up with the TorBox key. */
+@Composable
+private fun SourcesEditor(vm: StreamViewModel, onSaved: () -> Unit = {}) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var text by remember { mutableStateOf(vm.settings.addons.joinToString("\n")) }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var names by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) { names = vm.addonNames() }
+    Text("TorBox stopped offering search in 2026, so finding sources is done by Stremio addons. Set one up with your TorBox key on its own page " +
+        "(Torrentio, Comet, MediaFusion or AIOStreams), copy its install link, and paste it here. TorBox still does the rest: cache checks, links and playback.",
+        style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+    if (names.isNotEmpty()) Text("Using: ${names.joinToString(", ")}", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TallyText)
+    Field(text, { text = it }, "https://…/manifest.json  or  stremio://…", Modifier.padding(top = 10.dp), singleLine = false)
+    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Chip(if (busy) "Checking…" else "Check and save", false) {
+            if (busy) return@Chip
+            busy = true
+            scope.launch {
+                problem = vm.saveAddons(text)
+                names = vm.addonNames()
+                busy = false
+                if (problem == null && names.isNotEmpty()) onSaved()
+            }
+        }
+    }
+    problem?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Alert) }
+}
+
+@Composable
+private fun SourcesSetup(vm: StreamViewModel, onSkip: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Palette.Ink).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.Center) {
+        Text("One more step", style = MaterialTheme.typography.headlineMedium, color = Palette.Tally, fontWeight = FontWeight.Bold)
+        Text("Add where sources come from.", Modifier.padding(top = 6.dp, bottom = 16.dp), style = MaterialTheme.typography.bodyLarge, color = Palette.Muted)
+        SourcesEditor(vm)
+        Hint("If you use Stremio, it's the same link: in Stremio's addon list, share or copy the addon's link. Several links, one per line, are combined.")
+        Text("Later", Modifier.fillMaxWidth().clickable(onClick = onSkip).padding(16.dp), textAlign = TextAlign.Center, color = Palette.Muted)
     }
 }
 

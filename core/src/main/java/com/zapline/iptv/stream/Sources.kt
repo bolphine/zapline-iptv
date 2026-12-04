@@ -30,6 +30,9 @@ data class Source(
 
     val key: String get() = hash?.lowercase() ?: nzb ?: url ?: title
 
+    /** Starts straight away: cached on TorBox, already in the account, or a ready link the addon didn't mark as needing a download. */
+    val instant: Boolean get() = owned || cached == true || (kind == Kind.DIRECT && cached != false)
+
     /** "4K · Dolby Vision · Atmos 7.1 · Remux · 58 GB" */
     fun label(): String = listOfNotNull(
         release.resolutionLabel.ifEmpty { null },
@@ -42,7 +45,7 @@ data class Source(
     /** "Instant", "312 seeds", "Usenet" */
     fun availability(): String = when {
         owned -> "In your TorBox"
-        cached == true || kind == Kind.DIRECT -> "Instant"
+        instant -> "Instant"
         kind == Kind.USENET -> "Usenet · needs downloading"
         seeders >= 0 -> "$seeders seeds · needs downloading"
         else -> "Needs downloading"
@@ -88,8 +91,8 @@ object Picker {
             if (rel.season != null && rel.season != season && !(rel.pack && rangeCovers(s.title, season))) return "Different season"
             if (episode != null && rel.episode != null && rel.episode != episode && !episodeRangeCovers(s.title, episode)) return "Different episode"
         }
-        if (!r.allowUncached && s.cached != true && !s.owned && s.kind != Source.Kind.DIRECT) return "Not instant"
-        if (s.kind == Source.Kind.TORRENT && s.cached != true && !s.owned && s.seeders in 0 until r.minSeeders) return "Too few seeds"
+        if (!r.allowUncached && !s.instant) return "Not instant"
+        if (s.kind != Source.Kind.USENET && !s.instant && s.seeders in 0 until r.minSeeders) return "Too few seeds"
         return null
     }
 
@@ -99,7 +102,7 @@ object Picker {
         var sc = 0.0
         // Instant beats everything: waiting for a download is the worst experience.
         sc += when {
-            s.owned || s.cached == true || s.kind == Source.Kind.DIRECT -> 1000.0
+            s.instant -> 1000.0
             s.kind == Source.Kind.USENET -> 300.0            // usenet downloads are fast and reliable
             else -> 200.0 + minOf(100.0, ln(max(1, s.seeders).toDouble()) * 15)
         }

@@ -56,8 +56,9 @@ class StreamUiTest {
 
     private fun ok(data: Any?) = MockResponse().setBody(JSONObject().put("success", true).put("error", JSONObject.NULL).put("detail", "ok").put("data", data ?: JSONObject.NULL).toString())
 
-    private fun torrent(hash: String, title: String, gb: Double, seeds: Int, cached: Boolean) =
-        JSONObject().put("hash", hash).put("raw_title", title).put("size", (gb * (1L shl 30)).toLong()).put("last_known_seeders", seeds).put("cached", cached).put("magnet", "magnet:?xt=urn:btih:$hash")
+    /** A stream as a Torrentio-style addon lists it. */
+    private fun torrent(hash: String, title: String, gb: Double, seeds: Int) =
+        JSONObject().put("name", "Torrentio").put("title", "$title\n👤 $seeds 💾 $gb GB ⚙️ Tracker").put("infoHash", hash)
 
     @Before fun setUp() {
         assumeTrue(System.getenv("ZAPLINE_LIVE") == "1")
@@ -69,14 +70,15 @@ class StreamUiTest {
                 paths += p
                 return when {
                     p.startsWith("/v1/api/user/me") -> ok(JSONObject().put("email", "aaron@example.com").put("plan", 2).put("premium_expires_at", "2027-03-01T00:00:00Z"))
-                    p.startsWith("/torrents/imdb:") -> ok(JSONObject().put("torrents", JSONArray()
-                        .put(torrent("a1", "Breaking.Bad.S01.2160p.WEB-DL.HDR.DDP5.1.HEVC-GRP", 40.0, 120, true))
-                        .put(torrent("a2", "Breaking.Bad.S01E01.1080p.BluRay.DTS-HD.MA.5.1.x264-DON", 4.4, 300, true))
-                        .put(torrent("a3", "Breaking.Bad.S01E01.720p.HDTV.x264", 0.7, 900, false))
-                        .put(torrent("a4", "Breaking.Bad.S01E01.1080p.iTA.ENG.WEB-DL", 2.0, 15, true))
-                        .put(torrent("a5", "Breaking.Bad.S01E02.1080p.WEB-DL", 2.0, 15, true))))
-                    p.startsWith("/usenet/imdb:") -> ok(JSONObject().put("nzbs", JSONArray()))
-                    p.startsWith("/v1/api/torrents/checkcached") -> ok(JSONArray())
+                    p.startsWith("/addon/manifest.json") -> MockResponse().setBody("""{"id":"t","name":"Torrentio","version":"1","resources":["stream"],"types":["movie","series"]}""")
+                    p.startsWith("/addon/stream/") -> MockResponse().setBody(JSONObject().put("streams", JSONArray()
+                        .put(torrent("a1", "Breaking.Bad.S01.2160p.WEB-DL.HDR.DDP5.1.HEVC-GRP", 40.0, 120))
+                        .put(torrent("a2", "Breaking.Bad.S01E01.1080p.BluRay.DTS-HD.MA.5.1.x264-DON", 4.4, 300))
+                        .put(torrent("a3", "Breaking.Bad.S01E01.720p.HDTV.x264", 0.7, 900))
+                        .put(torrent("a4", "Breaking.Bad.S01E01.1080p.iTA.WEB-DL", 2.0, 15))
+                        .put(torrent("a5", "Breaking.Bad.S01E02.1080p.WEB-DL", 2.0, 15))).toString())
+                    p.startsWith("/v1/api/torrents/checkcached") -> ok(JSONArray().put(JSONObject().put("hash", "a1")).put(JSONObject().put("hash", "a2"))
+                        .put(JSONObject().put("hash", "a4")).put(JSONObject().put("hash", "a5")))
                     p.startsWith("/v1/api/torrents/createtorrent") -> ok(JSONObject().put("torrent_id", 5).put("hash", "a1"))
                     p.startsWith("/v1/api/torrents/mylist") -> ok(JSONObject().put("id", 5).put("download_present", true).put("files", JSONArray()
                         .put(JSONObject().put("id", 0).put("name", "BB.S01/Breaking.Bad.S01E01.2160p.mkv").put("size", 4_000_000_000L))
@@ -89,7 +91,6 @@ class StreamUiTest {
         server.start()
         val base = server.url("/").toString().removeSuffix("/")
         System.setProperty("zapline.torbox.api", "$base/v1/api")
-        System.setProperty("zapline.torbox.search", base)
     }
 
     @After fun tearDown() { if (::server.isInitialized) server.shutdown() }
@@ -124,6 +125,11 @@ class StreamUiTest {
         shot("01-setup", 300)
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("k".repeat(32))
         compose.onNodeWithText("Continue").performClick()
+        // Second step: where sources come from (TorBox no longer searches).
+        waitFor("sources step") { has("One more step") }
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(server.url("/addon/manifest.json").toString())
+        shot("01b-sources", 300)
+        compose.onNodeWithText("Check and save").performClick()
         waitFor("home rows", 60_000) { has("Popular films") }
         shot("02-home", 6000)
 
@@ -156,7 +162,7 @@ class StreamUiTest {
         assertEquals("https://cdn.example/play/0.mkv", r.channel.url)
         // The test "phone" has no HEVC decoder, so the 4K HEVC pack drops below the 1080p Blu-ray.
         assertTrue(r.channel.name, r.channel.name.startsWith("1080p"))
-        assertTrue(paths.any { it.contains("season=1") && it.contains("episode=1") })
+        assertTrue(paths.any { it.startsWith("/addon/stream/series/tt0903747:1:1.json") })
         // Next episode: same pack, file 1.
         val e2 = PlayQueue.items[1]
         val r2 = runBlocking { PlaybackHooks.resolver!!.resolve(e2, e2.variants[0]) {} }

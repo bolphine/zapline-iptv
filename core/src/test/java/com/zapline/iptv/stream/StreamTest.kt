@@ -152,19 +152,17 @@ class TorBoxTest {
 
     private fun ok(data: Any?) = MockResponse().setBody(JSONObject().put("success", true).put("error", JSONObject.NULL).put("detail", "ok").put("data", data ?: JSONObject.NULL).toString())
 
-    @Test fun searchesBothAndResolvesACachedPack() = runBlocking {
+    @Test fun addonSourcesCheckedAgainstTorBoxAndResolved() = runBlocking {
         var polls = 0
         val s = server { r ->
-            assertEquals("Bearer KEY", r.getHeader("Authorization"))
             val p = r.path!!
             when {
-                p.startsWith("/torrents/imdb:tt0903747") -> {
-                    assertTrue(p.contains("season=1") && p.contains("episode=2") && p.contains("check_cache=true"))
-                    ok(JSONObject().put("torrents", JSONArray()
-                        .put(JSONObject().put("hash", "aaa").put("raw_title", "Breaking.Bad.S01.1080p.BluRay.x265-GRP").put("size", 8L shl 30).put("last_known_seeders", 40).put("cached", true).put("magnet", "magnet:?xt=urn:btih:aaa"))
-                        .put(JSONObject().put("hash", "bbb").put("raw_title", "Breaking.Bad.S01E02.720p.HDTV").put("size", 500L shl 20).put("last_known_seeders", 3).put("cached", false))))
-                }
-                p.startsWith("/usenet/imdb:") -> ok(JSONObject().put("nzbs", JSONArray().put(JSONObject().put("hash", "n1").put("raw_title", "Breaking.Bad.S01E02.2160p.WEB-DL").put("size", 4L shl 30).put("nzb", "https://idx/x.nzb").put("cached", false))))
+                p.startsWith("/addon/manifest.json") -> MockResponse().setBody("""{"id":"x","name":"Torrentio","resources":["stream"]}""")
+                p.startsWith("/addon/stream/series/tt0903747:1:2.json") -> MockResponse().setBody(JSONObject().put("streams", JSONArray()
+                    .put(JSONObject().put("name", "Torrentio\n1080p").put("title", "Breaking.Bad.S01.1080p.BluRay.x265-GRP\n👤 40 💾 8 GB").put("infoHash", "aaa"))
+                    .put(JSONObject().put("name", "Torrentio\n720p").put("title", "Breaking.Bad.S01E02.720p.HDTV\n👤 3 💾 500 MB").put("infoHash", "bbb"))
+                    .put(JSONObject().put("name", "Torrentio\n4k").put("title", "Breaking.Bad.S01E02.2160p.WEB-DL\n👤 1 💾 4 GB").put("infoHash", "ccc"))).toString())
+                p.startsWith("/v1/api/torrents/checkcached") -> { assertEquals("Bearer KEY", r.getHeader("Authorization")); ok(JSONArray().put(JSONObject().put("hash", "aaa"))) }
                 p.startsWith("/v1/api/torrents/createtorrent") -> { assertTrue(r.body.readUtf8().contains("magnet=magnet")); ok(JSONObject().put("torrent_id", 77).put("hash", "aaa")) }
                 p.startsWith("/v1/api/torrents/mylist") -> {
                     polls++
@@ -178,23 +176,35 @@ class TorBoxTest {
             }
         }
         val base = s.url("/").toString().removeSuffix("/")
-        val tb = TorBox({ "KEY" }, api = "$base/v1/api", searchApi = base)
-        val found = tb.search("tt0903747", 1, 2)
-        assertEquals(3, found.size)
-        val best = Picker.usable(found, PickRules(), 1, 2, 47).first()
-        assertEquals("aaa", best.hash)       // instant pack beats an uncached 4K usenet post
+        val tb = TorBox({ "KEY" }, api = "$base/v1/api")
+        val addon = StremioAddon("$base/addon/manifest.json").load()
+        assertEquals("Torrentio", addon.name)
+        val detail = TitleDetail(Title("tt0903747", "series", "Breaking Bad"), 47, emptyList(), emptyList(), listOf(Episode(1, 2, "Two", null, null, 0)), null, null, null)
+        val engine = StreamEngine(tb, { listOf(addon) }, { PickRules() }, null)
+        val t = Target(detail, detail.episodes[0])
+        val list = engine.sources(t)
+        val best = list.best!!
+        assertEquals("aaa", best.hash)       // the cached pack beats an uncached 4K with one seed and an uncached 720p
+        assertEquals(true, best.cached)
+        assertEquals("Too few seeds", list.ranked.first { it.source.hash == "ccc" }.reason)
         val statuses = ArrayList<String>()
-        val play = tb.resolve(best, 1, 2) { statuses += it }
+        val play = engine.link(best, t) { statuses += it }
         assertEquals("https://cdn.example/bb.mkv", play.url)
         assertEquals("Breaking.Bad.S01E02.mkv", play.fileName)
         assertTrue(statuses.any { it.contains("Finding") })
         s.shutdown()
     }
 
+    @Test fun noAddonsSaysWhatToDo() = runBlocking {
+        val detail = TitleDetail(Title("tt1", "movie", "Film"), 100, emptyList(), emptyList(), emptyList(), null, null, null)
+        val e = runCatching { StreamEngine(TorBox({ "k" }), { emptyList() }, { PickRules() }, null).sources(Target(detail, null)) }.exceptionOrNull()
+        assertTrue(e is NoSourcesConfigured)
+    }
+
     @Test fun explainsABadKey() = runBlocking {
         val s = server { MockResponse().setResponseCode(403).setBody("""{"success":false,"error":"BAD_TOKEN","detail":"Invalid token","data":null}""") }
         val base = s.url("/").toString().removeSuffix("/")
-        val e = runCatching { TorBox({ "nope" }, api = "$base/v1/api", searchApi = base).account() }.exceptionOrNull()
+        val e = runCatching { TorBox({ "nope" }, api = "$base/v1/api").account() }.exceptionOrNull()
         assertEquals("TorBox didn't accept your API key.", e?.message)
         s.shutdown()
     }
@@ -206,9 +216,20 @@ class AddonAndSkipTest {
             .put(JSONObject().put("name", "[TB+] Torrentio\n4k DV").put("title", "Dune.Part.Two.2024.2160p.WEB-DL.DV.HDR.DDP5.1.Atmos.HEVC\n👤 412 💾 18.4 GB ⚙️ ThePirateBay").put("url", "https://torrentio/resolve/x"))
             .put(JSONObject().put("name", "Torrentio\n1080p").put("title", "Dune.Part.Two.2024.1080p.BluRay.x264\n👤 90 💾 9.1 GB").put("infoHash", "abc").put("fileIdx", 0))
         val l = StremioAddon.parseStreams(arr, "Torrentio")
-        assertEquals(Source.Kind.DIRECT, l[0].kind); assertEquals(true, l[0].cached); assertEquals(412, l[0].seeders); assertEquals(2160, l[0].release.height)
+        assertEquals(Source.Kind.DIRECT, l[0].kind); assertEquals(true, l[0].cached); assertTrue(l[0].instant); assertEquals(412, l[0].seeders); assertEquals(2160, l[0].release.height)
         assertEquals((18.4 * (1L shl 30)).toLong(), l[0].sizeBytes)
         assertEquals(Source.Kind.TORRENT, l[1].kind); assertEquals("abc", l[1].hash); assertEquals(0, l[1].fileIdx)
+    }
+
+    @Test fun uncachedMarksAreNotInstant() {
+        val arr = JSONArray()
+            .put(JSONObject().put("name", "[TB download] Torrentio\n4k").put("title", "Film.2024.2160p.WEB-DL\n👤 12 💾 9 GB").put("url", "https://t/r/1"))
+            .put(JSONObject().put("name", "[TB⚡] Comet 1080p").put("description", "Film.2024.1080p.BluRay\n💾 6 GB").put("url", "https://c/r/2"))
+            .put(JSONObject().put("name", "AIO ⏳ 4K").put("description", "Film 2024 2160p\nuncached").put("url", "https://a/r/3"))
+        val l = StremioAddon.parseStreams(arr, "x")
+        assertEquals(listOf(false, true, false), l.map { it.instant })
+        val best = Picker.usable(l, PickRules(), runtimeMin = 120).first()
+        assertEquals("https://c/r/2", best.url)
     }
 
     @Test fun readsSkipTimes() {

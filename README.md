@@ -85,7 +85,7 @@ must also be released under the GPL with its source code.
 
 A second Android app built from the same code (`stream` flavour): films and series through a TorBox account.
 
-- TorBox's own search API finds torrents and Usenet posts by IMDb ID and says which are cached, so a TorBox API key is the only setup. Stremio addon links can be added for extra sources.
+- Sources come from Stremio addon links set up with your TorBox key (Torrentio, Comet, MediaFusion, AIOStreams…); TorBox retired its own search API in 2026. TorBox checks which torrents are cached, adds them and hands back the links.
 - One Play button: the best instant source for this phone (resolution, HDR/Dolby Vision support, audio, language, file size against your connection), falling back to the next one automatically. All sources are listed in plain words.
 - Catalogue from Cinemeta, skip intro/recap/credits from TheIntroDB and IntroDB, subtitles from OpenSubtitles.
 - Shares Zapline's player: FFmpeg audio decoding (DTS, TrueHD, AC-3), audio sync saved per output device, casting, swipe-through feed, up-next.

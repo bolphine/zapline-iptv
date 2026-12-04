@@ -86,7 +86,7 @@ class StreamPlayback(
             withTimeoutOrNull(5_000) { runCatching { subtitles.find(t.title.type, t.title.id, t.season, t.ep, settings.subtitleLangs) }.getOrNull() } ?: emptyList<Subtitle>()
         } else null
         bg.launch { loadSkips(t) }
-        status(if (src.cached == true || src.owned || src.kind == Source.Kind.DIRECT) "Starting ${src.release.resolutionLabel.ifEmpty { "it" }}…" else "Getting it ready on TorBox…")
+        status(if (src.instant) "Starting ${src.release.resolutionLabel.ifEmpty { "it" }}…" else "Getting it ready on TorBox…")
         val link = engine.link(src, t) { status(it) }
         playedSource[entry.key + "#" + slot] = src
         if (t.title.isSeries) library.rememberRelease(t.title.id, src)
