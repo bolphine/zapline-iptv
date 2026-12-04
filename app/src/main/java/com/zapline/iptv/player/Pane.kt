@@ -229,6 +229,11 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             .setSelectUndeterminedTextLanguage(true)
             .apply { if (saverActive) setMaxVideoSize(1280, 720).setMaxVideoBitrate(3_000_000) }
             .build()
+        // TV boxes: video straight to the hardware ("tunnelled"), smoothest for 4K. Skipped while an audio delay is set,
+        // because the delay works by shifting the clock the picture follows, which tunnelling bypasses.
+        if (PlayerTuning.tunneling && AudioSync.delayMs == 0) (p.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)?.let { ts ->
+            ts.setParameters(ts.buildUponParameters().setTunnelingEnabled(true))
+        }
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) = handleError(error)
             override fun onPlaybackStateChanged(state: Int) {

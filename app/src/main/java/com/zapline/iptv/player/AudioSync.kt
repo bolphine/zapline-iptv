@@ -22,6 +22,14 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
  *   sound. The delay is kept per output: the phone speaker, wired headphones, and each Bluetooth device
  *   (Bluetooth adds its own lag, different for every headset), and applied again whenever that output is in use.
  */
+/** Playback switches that differ on TVs (set by the TV player before creating a picture). */
+object PlayerTuning {
+    /** Video straight to the hardware (smoothest 4K on TV boxes). Not used while an audio delay is set. */
+    @Volatile var tunneling = false
+    /** Let Dolby / DTS go to the TV or soundbar undecoded when it can take them (HDMI). */
+    @Volatile var passthrough = true
+}
+
 @OptIn(UnstableApi::class)
 object AudioSync {
     /** Current delay in ms: positive when the sound arrives too early (the picture is moved earlier to match). */
@@ -33,6 +41,11 @@ object AudioSync {
     fun renderersFactory(ctx: Context): DefaultRenderersFactory = object : DefaultRenderersFactory(ctx) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
             val base = DefaultAudioSink.Builder(context)
+                .apply {
+                    // Off: decode everything to PCM here instead of sending Dolby/DTS to the TV or soundbar.
+                    @Suppress("DEPRECATION")
+                    if (!PlayerTuning.passthrough) setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                }
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .build()

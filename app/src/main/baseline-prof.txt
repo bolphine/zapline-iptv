@@ -1,0 +1,10 @@
+# Startup profile: methods compiled ahead of time at install (via profileinstaller), so the app opens and
+# scrolls smoothly on slow devices such as TV boxes. Libraries (Compose, Media3, Coil) ship their own profiles.
+HSPLcom/zapline/iptv/stream/**->**(**)**
+HSPLcom/zapline/iptv/stream/tv/**->**(**)**
+HSPLcom/zapline/iptv/player/**->**(**)**
+HSPLcom/zapline/iptv/ui/**->**(**)**
+HSPLcom/zapline/iptv/data/**->**(**)**
+Lcom/zapline/iptv/stream/**;
+Lcom/zapline/iptv/player/**;
+Lcom/zapline/iptv/ui/**;

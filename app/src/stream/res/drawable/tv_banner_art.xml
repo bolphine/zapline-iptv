@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#7FD1C7" android:pathData="M40,58h56a8,8 0 0 1 8,8v48a8,8 0 0 1 -8,8h-56a8,8 0 0 1 -8,-8v-48a8,8 0 0 1 8,-8z" />
+    <path android:fillColor="#15131F" android:pathData="M60,74l22,16l-22,16z" />
+    <!-- "ZAPLINE" -->
+    <path android:fillColor="#EDEAF5" android:pathData="M122,70h22v5l-15,20h15v5h-22v-5l15,-20h-15z M150,100l9,-30h6l9,30h-6l-2,-7h-8l-2,7z M159,88h6l-3,-11z M180,70h11c6,0 9,3 9,9s-3,9 -9,9h-5v12h-6z M186,75v8h4c3,0 4,-1 4,-4s-1,-4 -4,-4z M206,70h6v25h13v5h-19z M230,70h6v30h-6z M243,70h6l12,20v-20h6v30h-6l-12,-20v20h-6z M274,70h19v5h-13v7h11v5h-11v8h13v5h-19z" />
+    <!-- "STREAM" -->
+    <path android:fillColor="#7FD1C7" android:pathData="M122,110h40v3h-40z" />
+</vector>

@@ -12,8 +12,8 @@ val keyProps = Properties().apply {
 // Versions of the two apps (the release workflows read these lines).
 val iptvVersion = "2.3"
 val iptvVersionCode = 20
-val streamVersion = "1.4"
-val streamVersionCode = 5
+val streamVersion = "1.5"
+val streamVersionCode = 6
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 
@@ -119,6 +119,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
 
     implementation(project(":core"))
+    // Zapline Stream on Google TV: QR codes for phone setup; startup profile installer.
+    "streamImplementation"("com.google.zxing:core:3.5.4")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Streaming JSON reader: Xtream catalogues can be tens of MB, too big to hold as one string on a phone.

@@ -111,5 +111,7 @@ jobs:
           Zapline Stream for Android: films and series through your TorBox account.
 
           Install the APK (it sits alongside Zapline IPTV), paste your TorBox API key and a Stremio addon link set up with it (Torrentio, Comet, MediaFusion, AIOStreams…), and press Play: it picks the best instant source for your phone by itself. All sources are under **Sources** if you want to choose.
+
+          The same APK installs on Google TV / Android TV with a TV interface: set it up by scanning a QR code with your phone, search by voice from the remote's mic button.
           NOTES
           gh release create "$TAG" "ZaplineStream-${TAG}.apk" --target "$GITHUB_SHA" --title "Zapline Stream ${TAG#stream-}" --notes-file stream-notes.md --latest=false
