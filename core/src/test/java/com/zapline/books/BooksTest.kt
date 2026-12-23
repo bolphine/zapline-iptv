@@ -82,6 +82,88 @@ class BooksTest {
         s.shutdown()
     }
 
+    @Test fun asksInWordsEverySiteMatches() {
+        fun b(t: String, a: String) = Book("x", t, authors = listOf(a))
+        assertEquals(listOf("project hail mary weir", "project hail mary"), Matcher.queries(b("Project Hail Mary: A Novel", "Andy Weir")))
+        assertEquals(listOf("harry potter and the philosopher's stone rowling", "harry potter and the philosopher's stone", "harry potter and the stone rowling"), Matcher.queries(b("Harry Potter and the Philosopher’s Stone (Full-Cast Edition)", "J.K. Rowling")))
+        assertEquals("spider-man us&them jr".replace("&", " "), Matcher.queries(b("Spider-Man, Us & Them", "Jr"))[0])
+        assertEquals("king", Matcher.surname("Martin Luther King Jr."))
+        assertNull(Matcher.reject(c("Letter from Birmingham Jail - Martin Luther King"), Book("x", "Letter from Birmingham Jail", authors = listOf("Martin Luther King Jr."))))
+    }
+
+    /** A stand-in for BusTAudioBooks, which hides why a search failed and whose links run out. */
+    private class Bust(var error: String? = null, var gen: Int = 1, var up: Boolean = true) : Dispatcher() {
+        val hash = "b".repeat(40)
+        val id = "tbab:" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("""{"h":"$hash","m":"magnet:?xt=urn:btih:$hash&dn=x","n":"Project Hail Mary"}""".toByteArray())
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        override fun dispatch(request: RecordedRequest): MockResponse { val p = request.path!!; asked += p; return when {
+            !up -> MockResponse().setResponseCode(500)
+            p == "/b/manifest.json" -> MockResponse().setBody("""{"name":"Bust","catalogs":[{"type":"audiobook","id":"s","extra":[{"name":"search"}]}]}""")
+            p.startsWith("/b/catalog/") -> MockResponse().setBody(if (error != null || "hail" !in p) """{"metas":[]}""" else """{"metas":[{"id":"$id","type":"audiobook","name":"Project Hail Mary - Andy Weir","description":"⚡ Instant · M4B · 480 MB"}]}""")
+            p.startsWith("/b/app/search") -> if (error != null) MockResponse().setResponseCode(503).setBody(JSONObject().put("results", org.json.JSONArray()).put("error", error).toString()) else MockResponse().setBody("""{"results":[]}""")
+            p.startsWith("/b/stream/") -> MockResponse().setBody("""{"streams":[{"url":"http://cdn/$gen/1.mp3","title":"01.mp3"},{"url":"http://cdn/$gen/2.mp3","title":"02.mp3"}]}""")
+            p.startsWith("/tb/torrents/createtorrent") -> MockResponse().setBody("""{"success":true,"data":{"torrent_id":9}}""")
+            p.startsWith("/tb/torrents/mylist?id=9") -> MockResponse().setBody("""{"success":true,"data":{"id":9,"download_present":true,"files":[{"id":4,"name":"PHM.m4b","size":480000000}]}}""")
+            p.startsWith("/tb/") -> MockResponse().setBody("""{"success":true,"data":[]}""")
+            p.startsWith("/ia/") -> MockResponse().setBody("""{"response":{"docs":[]}}""")
+            else -> MockResponse().setResponseCode(404)
+        } }
+    }
+    private fun bust(d: Bust, key: Boolean = false, f: suspend (BookFinder, String) -> Unit) { val s = MockWebServer(); s.dispatcher = d; val b = s.url("/").toString().trimEnd('/')
+        try { runBlocking { f(BookFinder(TorBox({ if (key) "key" else "" }, api = "$b/tb"), { key }, { listOf(BookAddon("$b/b/manifest.json")) }, { emptyList() }, LibriVox(archive = "$b/ia", librivox = b)), b) } } finally { s.shutdown() } }
+
+    @Test fun saysWhyAnAddonFindsNothing() = bust(Bust("Search is unavailable right now — AudiobookBay: fetch failed")) { f, b ->
+        assertEquals("Bust: The addon is running, but the site it searches can't be reached.", f.find(hail).problem)
+        assertEquals("The site it searches answered with an error (403).", BookAddon.plainly("Search is unavailable right now — X: X HTTP 403 for https://x/"))
+        assertEquals("It has nowhere to search. Open its set-up page and add a search source.", BookAddon.plainly("No search source is set up — add one on the configure page."))
+        val none = BookFinder(TorBox({ "" }), { false }, { emptyList() }, { emptyList() }, LibriVox(archive = "$b/ia", librivox = b)).find(hail)
+        assertTrue(none.problem!!.startsWith("Nothing is set up"))
+        val off = java.net.ServerSocket(0).use { it.localPort }
+        assertEquals("127.0.0.1:$off: The addon isn't running. Start it again, then retry.", BookFinder(TorBox({ "" }), { false }, { listOf(BookAddon("http://127.0.0.1:$off/manifest.json")) }, { emptyList() }, LibriVox(archive = "$b/ia", librivox = b)).find(hail).problem)
+        assertEquals("http://127.0.0.1:7000/x/manifest.json", BookAddon.address("stremio://127.0.0.1:7000/x/manifest.json")); assertEquals("https://a.com/manifest.json", BookAddon.address(" stremio://a.com/manifest.json"))
+    }
+
+    @Test fun aSlowAddonDoesntHoldUpACopyAlreadyFound() {
+        val s = MockWebServer(); s.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = MockResponse().setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS).setBody("{}") }
+        val b = s.url("/").toString().trimEnd('/')
+        val t = System.currentTimeMillis()
+        val r = runBlocking { BookFinder(TorBox({ "" }), { false }, { listOf(BookAddon("$b/manifest.json")) }, { emptyList() }, grace = 300).find(Book("librivox:x", "The Art of War", authors = listOf("Sun Tzu"), archive = "x")) }
+        assertEquals("x", r.best!!.ref); assertTrue(System.currentTimeMillis() - t < 2_500)
+        s.shutdown()
+    }
+
+    @Test fun aWorkingAddonWithNoMatchSaysSo() = bust(Bust()) { f, _ -> assertEquals("Bust found nothing for this book.", f.find(radiance).problem); assertNull(f.find(hail).problem) }
+
+    @Test fun addonLinksAreRenewed() { val d = Bust(); bust(d) { f, _ ->
+        val o = f.open(f.find(hail).best!!, hail); val t = o.tracks
+        assertEquals("http://cdn/1/1.mp3", t[0].where)
+        val back = Track.from(JSONObject(t[1].json().toString())); assertEquals(t[1], back)
+        var now = System.currentTimeMillis(); val l = Links(f) { now }
+        withContextIO {
+            assertEquals("http://cdn/1/2.mp3", l.get(back))
+            // Refused: asks the addon again, once for both parts.
+            d.gen = 2; val before = d.asked.count { "/stream/" in it }
+            l.forget(back); assertEquals("http://cdn/2/2.mp3", l.get(back)); assertEquals("http://cdn/2/2.mp3", l.get(back))
+            assertEquals(before + 1, d.asked.count { "/stream/" in it })
+            // A day later both are renewed without being refused first, with one question.
+            now += 24 * 3600_000L; d.gen = 3
+            assertEquals("http://cdn/3/1.mp3", l.get(t[0])); assertEquals("http://cdn/3/2.mp3", l.get(back)); assertEquals(before + 2, d.asked.count { "/stream/" in it })
+            // The addon isn't there: the old link is tried, and only when that's refused does it give up, saying why.
+            now += 24 * 3600_000L; d.up = false; val fresh = Links(f) { now }
+            assertEquals("http://cdn/1/1.mp3", fresh.get(t[0])); fresh.forget(t[0])
+            assertTrue(assertThrows(java.io.IOException::class.java) { fresh.get(t[0]) }.message!!.contains("addon"))
+        }
+        // A book saved by 1.0 knows its page only as the copy's key.
+        val old = JSONObject(Shelved(hail, listOf(Track("http://cdn/1/1.mp3", "01.mp3")), copyKey = t[0].page).json().toString())
+        assertEquals(t[0].page, Shelved.from(old).tracks[0].page)
+    } }
+    private suspend fun withContextIO(f: () -> Unit) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f() }
+
+    @Test fun withATorBoxKeyTheAddonIsOnlyNeededToSearch() { val d = Bust(); bust(d, key = true) { f, _ ->
+        assertEquals(listOf("torbox:torrents:9:4"), f.open(f.find(hail).best!!, hail).tracks.map { it.where })
+        assertFalse(d.asked.any { "/stream/" in it })
+    } }
+
     // ------------------------------------------------------------------------------------------ who's that?
 
     private val story = """CHAPTER ONE

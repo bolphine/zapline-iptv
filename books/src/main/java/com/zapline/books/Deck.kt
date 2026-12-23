@@ -96,7 +96,7 @@ class Deck(private val ctx: Context) {
                 }
                 override fun onMediaItemTransition(i: MediaItem?, reason: Int) { learnLength(); push() }
                 override fun onPlayerError(e: PlaybackException) {
-                    val m = generateSequence<Throwable>(e) { it.cause }.mapNotNull { it.message }.firstOrNull { "TorBox" in it || "shelf" in it }
+                    val m = generateSequence<Throwable>(e) { it.cause }.mapNotNull { it.message }.firstOrNull { "TorBox" in it || "shelf" in it || "addon" in it }
                     state.value = state.value.copy(error = m ?: when (e.errorCode) {
                         in 2000..2999 -> "Lost the connection. Tap play to carry on."
                         in 3000..4999 -> "This file can't be played. Try another copy."
@@ -133,12 +133,7 @@ class Deck(private val ctx: Context) {
         fun say(t: String) { scope.launch { if (state.value.book?.book?.id == s.book.id) state.value = state.value.copy(status = t) } }
         val pick = copy ?: run {
             val f = Graph.finder.find(s.book)
-            f.best ?: throw java.io.IOException(when {
-                f.copies.isNotEmpty() -> "Found ${f.copies.size} results, but none look like this book. Check them under Copies."
-                Graph.settings.torboxKey.isBlank() && Graph.settings.addons.isEmpty() -> "Nothing is set up to find this book yet. Add your TorBox key or an audiobook addon in Settings, or try a free classic."
-                f.notes.isNotEmpty() -> "No copy found. ${f.notes.first()}"
-                else -> "No copy of this book was found."
-            })
+            f.best ?: throw java.io.IOException(f.problem ?: "No copy of this book was found.")
         }
         say(if (pick.ready == true) "Opening…" else "Getting it ready…")
         val o = Graph.finder.open(pick, s.book, ::say)

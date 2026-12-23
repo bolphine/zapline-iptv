@@ -51,7 +51,9 @@ data class Shelved(
         .put("marks", JSONArray(bookmarks.map { JSONObject().put("t", it.atMs).put("n", it.note).put("q", it.quote).put("m", it.made) })).put("text", textFile).put("wiki", wiki).put("probed", probed)
 
     companion object {
-        fun from(o: JSONObject) = Shelved(Book.from(o.getJSONObject("book")), o.optJSONArray("tracks").objects().map(Track::from),
+        fun from(o: JSONObject) = Shelved(Book.from(o.getJSONObject("book")),
+            // Books saved by 1.0 have the addon's page as the copy's key, but not with each part.
+            o.optJSONArray("tracks").objects().map(Track::from).let { l -> val page = o.str("copyKey")?.takeIf { Regex("^https?://.+/stream/.+\\.json$").matches(it) }; if (page == null) l else l.map { t -> if (t.page == null && t.where.startsWith("http")) t.copy(page = page) else t } },
             o.optJSONArray("chapters").let { a -> if (a == null) emptyList() else (0 until a.length()).map { i -> a.getJSONArray(i).let { Chapter(it.getString(0), it.getLong(1), it.getLong(2)) } } },
             o.str("copyKey"), o.str("copyName"), o.optLong("pos"), o.optBoolean("finished"), o.optBoolean("wanted"), o.optDouble("speed", 1.0).toFloat(), o.optLong("added"), o.optLong("played"),
             o.optJSONArray("marks").objects().map { Bookmark(it.optLong("t"), it.optString("n"), it.optString("q"), it.optLong("m")) }, o.str("text"), o.str("wiki"), o.optBoolean("probed"))

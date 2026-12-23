@@ -10,8 +10,8 @@ val keyProps = Properties().apply {
     rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 // The release workflow reads this line.
-val booksVersion = "1.0"
-val booksVersionCode = 1
+val booksVersion = "1.1"
+val booksVersionCode = 2
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 

@@ -21,17 +21,6 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
-/** Working web links for tracks. Debrid links stop working after a few hours, so they're fetched when needed and refetched when refused. */
-class Links(private val finder: BookFinder) {
-    private val known = ConcurrentHashMap<String, Pair<String, Long>>()
-    fun get(t: Track): String {
-        if (!t.where.startsWith("torbox:")) return t.where
-        known[t.where]?.takeIf { System.currentTimeMillis() - it.second < 2 * 3600_000L }?.let { return it.first }
-        return runBlocking { finder.link(t) }.also { known[t.where] = it to System.currentTimeMillis() }
-    }
-    fun forget(t: Track) { known.remove(t.where) }
-}
-
 /**
  * Where the player (and the recogniser) read audio from: the downloaded file when there is one, otherwise the web
  * through a cache on the phone. Everything uses addresses like zbook://<book>/<track number>.
@@ -86,7 +75,7 @@ object Audio {
                 catch (e: HttpDataSource.InvalidResponseCodeException) {
                     h.close()
                     // The link has gone stale: get a new one, once.
-                    if (!tried && e.responseCode != 416 && t.where.startsWith("torbox:")) { tried = true; Graph.links.forget(t); continue }
+                    if (!tried && e.responseCode != 416 && Graph.links.renewable(t)) { tried = true; Graph.links.forget(t); continue }
                     throw e
                 }
             }

@@ -47,6 +47,10 @@ class BooksUiTest {
                     p == "/ad/manifest.json" -> MockResponse().setBody("""{"name":"Audiobook addon","catalogs":[{"type":"audiobook","id":"s","extra":[{"name":"search","isRequired":true}]}]}""")
                     p.startsWith("/ad/catalog/audiobook/s/search=") -> MockResponse().setBody("""{"metas":[{"id":"x:1","type":"audiobook","name":"Andy Weir - Project Hail Mary [Ray Porter]","description":"⚡ Instant on TorBox\nM4B · 64 Kbps · 442 MB"},{"id":"x:2","type":"audiobook","name":"Andy Weir - The Martian","description":"⚡ Instant\nMP3 · 300 MB"}]}""")
                     p.startsWith("/ad/stream/audiobook/") -> MockResponse().setBody("""{"streams":[{"url":"${server.url("/files/phm.m4b")}","title":"Project Hail Mary.m4b","behaviorHints":{"filename":"Project Hail Mary.m4b","videoSize":463470592}}]}""")
+                    // An addon that runs while the place it searches is out of reach: it calls that "no results".
+                    p == "/bad/manifest.json" -> MockResponse().setBody("""{"name":"Phone addon","catalogs":[{"type":"audiobook","id":"s","extra":[{"name":"search","isRequired":true}]}]}""")
+                    p.startsWith("/bad/catalog/") -> MockResponse().setBody("""{"metas":[]}""")
+                    p.startsWith("/bad/app/search") -> MockResponse().setResponseCode(503).setBody("""{"results":[],"error":"Search is unavailable right now — Site: fetch failed"}""")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -171,6 +175,25 @@ class BooksUiTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithText("Settings").performClick()
         shot("11-settings", 800)
+        scenario.close()
+    }
+
+    @Test fun anAddonThatCantSearchSaysWhy() {
+        Graph.settings.welcomed = true
+        Graph.settings.addons = listOf(server.url("/bad/manifest.json").toString(), server.url("/ad/manifest.json").toString())
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Settings").performClick()
+        waitFor("addons listed") { compose.onAllNodesWithText("Test").fetchSemanticsNodes().size == 2 }
+        compose.onAllNodesWithText("Test")[1].performScrollTo().performClick(); compose.onAllNodesWithText("Test")[0].performClick()
+        waitFor("why not") { has("The addon is running, but the site it searches can't be reached.") && has("Working: 2 results for “Dune”") }
+        shot("12-addon-test", 500)
+        scenario.close()
+        // The same reason on a book's page.
+        Graph.settings.addons = Graph.settings.addons.take(1)
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario.onActivity { androidx.lifecycle.ViewModelProvider(it)[BooksVm::class.java].open(hail()) }
+        waitFor("why on the page") { has("Phone addon: The addon is running, but the site it searches can't be reached.") }
+        shot("13-no-copy", 2500)
         scenario.close()
     }
 

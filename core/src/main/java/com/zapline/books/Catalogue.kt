@@ -57,14 +57,31 @@ internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyLis
 internal fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
 object Web {
-    val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-    const val AGENT = "ZaplineBooks/1.0 (https://github.com/bolphine/zapline-iptv)"
-    suspend fun text(url: String, http: OkHttpClient = client, headers: Map<String, String> = emptyMap()): String = withContext(Dispatchers.IO) {
-        http.newCall(Request.Builder().url(url).header("User-Agent", AGENT).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use { r ->
+    val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 16 }).build()
+    /** For addons, which look things up themselves before they answer. */
+    val patient: OkHttpClient by lazy { client.newBuilder().readTimeout(55, TimeUnit.SECONDS).build() }
+
+    /** Asks without holding a thread, so giving up on a slow place really does give up. */
+    private suspend fun <T> ask(r: Request, http: OkHttpClient, use: (okhttp3.Response) -> T): T {
+        val x = kotlinx.coroutines.suspendCancellableCoroutine { c ->
+            val call = http.newCall(r)
+            c.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (c.isActive) c.resumeWith(Result.failure(e)) }
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { c.resume(response) { _, v, _ -> v.close() } }
+            })
+        }
+        return withContext(Dispatchers.IO) { x.use(use) }
+    }
+    const val AGENT = "ZaplineBooks/1.1 (https://github.com/bolphine/zapline-iptv)"
+    suspend fun text(url: String, http: OkHttpClient = client, headers: Map<String, String> = emptyMap()): String =
+        ask(Request.Builder().url(url).header("User-Agent", AGENT).apply { headers.forEach { (k, v) -> header(k, v) } }.build(), http) { r ->
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
             r.body?.string().orEmpty()
         }
-    }
+    /** The answer whatever its status, for when the reason for a failure is in it. */
+    suspend fun answer(url: String, http: OkHttpClient = client): Pair<Int, String> =
+        ask(Request.Builder().url(url).header("User-Agent", AGENT).build(), http) { r -> r.code to r.body?.string().orEmpty() }
     suspend fun bytes(url: String, http: OkHttpClient = client, max: Long = 60L shl 20): ByteArray = withContext(Dispatchers.IO) {
         http.newCall(Request.Builder().url(url).header("User-Agent", AGENT).build()).execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")

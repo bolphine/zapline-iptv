@@ -205,7 +205,22 @@ class BooksVm(app: Application) : AndroidViewModel(app) {
 
     fun checkKey() = viewModelScope.launch { account.value = runCatching { g.torbox.account().let { "${it.email} · ${it.planName}" } }.getOrElse { it.message ?: "Couldn't reach TorBox." } }
     fun saveKey(k: String) { g.settings.torboxKey = k; account.value = null; if (k.isNotBlank()) checkKey() }
-    suspend fun addAddon(link: String): String? { val u = link.trim().replaceFirst("stremio://", "https://"); return runCatching { BookAddon(u).load() }.fold({ g.settings.addons = (g.settings.addons + u).distinct(); null }, { it.message ?: "That addon didn't answer." }) }
+    /** Adds it if it answers and offers audiobooks. Returns what's wrong, or null. */
+    suspend fun addAddon(link: String): String? { val u = BookAddon.address(link); return runCatching { BookAddon(u).load() }.fold({ g.settings.addons = (g.settings.addons + u).distinct(); testAddon(u); null }, { it.message ?: "That addon didn't answer." }) }
+
+    /** Address → how its last test went. An addon can be running and still not find anything, so a real search is tried. */
+    val tests = MutableStateFlow<Map<String, Test>>(emptyMap())
+    data class Test(val busy: Boolean, val ok: Boolean = false, val says: String = "Trying a search…")
+    fun testAddon(link: String) = viewModelScope.launch {
+        tests.value += link to Test(true)
+        val r = kotlinx.coroutines.withTimeoutOrNull(60_000) { runCatching { BookAddon(link).search("dune") } }
+        tests.value += link to when {
+            r == null -> Test(false, says = "The addon took too long to answer.")
+            r.isFailure -> Test(false, says = r.exceptionOrNull()?.message ?: "The search didn't work.")
+            r.getOrThrow().isEmpty() -> Test(false, says = "It answers, but found nothing for “Dune”. Check its search source on its set-up page.")
+            else -> Test(false, true, "Working: ${r.getOrThrow().size} results for “Dune”")
+        }
+    }
     fun dropAddon(link: String) { g.settings.addons = g.settings.addons - link }
     suspend fun addIndexer(link: String): String? = runCatching { Torznab(link.trim()).search("test") }.fold({ g.settings.indexers = (g.settings.indexers + link.trim()).distinct(); null }, { it.message ?: "That address didn't answer." })
 }

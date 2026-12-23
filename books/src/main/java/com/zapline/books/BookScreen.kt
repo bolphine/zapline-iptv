@@ -107,11 +107,11 @@ private fun CopyLine(p: PageState, s: Shelved?, live: String?, onClick: () -> Un
             s != null && s.tracks.isNotEmpty() -> "${s.tracks.size.let { if (it == 1) "One file" else "$it parts" }} · ${s.copyName.orEmpty()}" to Color(0xB3FFFFFF)
             p.finding -> "Looking for a copy…" to Color(0xB3FFFFFF)
             best != null -> (if (best.ready == true) "Ready · " else "Needs fetching first · ") + listOfNotNull(best.origin, best.format, Source.sizeLabel(best.size)).joinToString(" · ") to if (best.ready == true) Ink.Lamp else Ink.Soft
-            p.found != null -> (if (Graph.settings.torboxKey.isBlank() && Graph.settings.addons.isEmpty()) "Set up where books come from in Settings" else p.found.notes.firstOrNull() ?: "No copy found yet") to Ink.Warn
+            p.found != null -> (p.found.problem ?: "No copy found yet") to Ink.Warn
             else -> "" to Ink.Soft
         }
         if (p.finding && live == null && s?.tracks.isNullOrEmpty()) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(13.dp), color = Ink.Lamp, strokeWidth = 2.dp)
-        Text(t, style = MaterialTheme.typography.bodySmall, color = c, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(t, style = MaterialTheme.typography.bodySmall, color = c, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
@@ -143,7 +143,7 @@ private fun CopiesSheet(vm: BooksVm, p: PageState, s: Shelved?, onClose: () -> U
     else {
         val ok = f.copies.filter { it.reason == null }; val no = f.copies.filter { it.reason != null }
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
-            if (ok.isEmpty()) item { Text("Nothing usable was found.", Modifier.padding(vertical = 14.dp), color = Ink.Soft) }
+            if (ok.isEmpty()) item { Text(f.problem ?: "Nothing usable was found.", Modifier.padding(vertical = 14.dp), color = Ink.Soft) }
             items(ok, key = { it.copy.key }) { r -> val c = r.copy
                 Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (c.key == s?.copyKey) Ink.LampDim else Ink.High).clickable { onPick(c) }.padding(14.dp)) {
                     Text((if (c.ready == true) "Ready" else if (c.seeders >= 0) "Needs fetching · ${c.seeders} seeds" else "Needs fetching") + (if (c.key == s?.copyKey) " · playing this one" else ""), style = MaterialTheme.typography.labelLarge, color = if (c.ready == true) Ink.Lamp else Ink.Soft)
@@ -153,7 +153,7 @@ private fun CopiesSheet(vm: BooksVm, p: PageState, s: Shelved?, onClose: () -> U
             }
             if (no.isNotEmpty()) item { Text(if (hidden) "Hide the ${no.size} left out" else "Show ${no.size} left out", Modifier.fillMaxWidth().clickable { hidden = !hidden }.padding(12.dp), style = MaterialTheme.typography.labelLarge, color = Ink.Soft) }
             if (hidden) items(no, key = { "x" + it.copy.key }) { r -> Column(Modifier.fillMaxWidth().clickable { onPick(r.copy) }.padding(12.dp)) { Text(r.copy.title, style = MaterialTheme.typography.bodySmall, color = Ink.Soft, maxLines = 2, overflow = TextOverflow.Ellipsis); Note(r.reason!!, warn = true) } }
-            items(f.notes) { Note(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+            items(f.notes.filter { it != f.problem }) { Note(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         }
     }
     Text("Have a magnet link for this book?", Modifier.padding(top = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall)

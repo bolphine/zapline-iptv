@@ -14,9 +14,13 @@ import org.json.JSONObject
  * One audio file. [where] is a web link, a file on the phone, or "torbox:torrents:<item>:<file>" (its real link is
  * fetched when it's played, because debrid links stop working after a few hours and books take days).
  */
-data class Track(val where: String, val name: String, val size: Long = 0, val durationMs: Long = 0, val headers: Map<String, String> = emptyMap()) {
-    fun json(): JSONObject = JSONObject().put("w", where).put("n", name).put("s", size).put("d", durationMs).apply { if (headers.isNotEmpty()) put("h", JSONObject(headers)) }
-    companion object { fun from(o: JSONObject) = Track(o.getString("w"), o.optString("n"), o.optLong("s"), o.optLong("d"), o.optJSONObject("h")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } } ?: emptyMap()) }
+data class Track(
+    val where: String, val name: String, val size: Long = 0, val durationMs: Long = 0, val headers: Map<String, String> = emptyMap(),
+    /** The addon page this link came from, and when: its links go stale too, and a new one is asked for there. */
+    val page: String? = null, val got: Long = 0,
+) {
+    fun json(): JSONObject = JSONObject().put("w", where).put("n", name).put("s", size).put("d", durationMs).apply { if (headers.isNotEmpty()) put("h", JSONObject(headers)); if (page != null) put("p", page).put("g", got) }
+    companion object { fun from(o: JSONObject) = Track(o.getString("w"), o.optString("n"), o.optLong("s"), o.optLong("d"), o.optJSONObject("h")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } } ?: emptyMap(), o.str("p"), o.optLong("g")) }
 }
 
 /** A copy of the book found somewhere. */
@@ -39,7 +43,8 @@ data class Copy(
     val kbps: Int? get() = Regex("(?i)\\b(\\d{2,3}) ?k(?:b(?:ps|/s)?|bps)?\\b").find(title)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 16..512 }
 }
 
-data class Found(val copies: List<Ranked>, val notes: List<String>) {
+/** [problem] is the one line to show when there's nothing to play. */
+data class Found(val copies: List<Ranked>, val notes: List<String>, val problem: String? = notes.firstOrNull()) {
     data class Ranked(val copy: Copy, val score: Double, val reason: String?)
     val best get() = copies.firstOrNull { it.reason == null }?.copy
 }
@@ -50,6 +55,21 @@ object Matcher {
     fun words(s: String) = Names.plain(s.lowercase()).replace("&", " and ").replace(Regex("['’]"), "").split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
     private fun strong(s: String) = words(s).filter { it !in noise }.ifEmpty { words(s) }
 
+    private val suffix = setOf("jr", "sr", "phd", "md", "ii", "iii")
+    /** The part of a name that every listing has: "J.K. Rowling", "JK Rowling" and "Rowling, J. K." all have "rowling". */
+    fun surname(name: String): String = words(name).let { w -> w.lastOrNull { it !in suffix } ?: w.lastOrNull() ?: "" }
+
+    /**
+     * What to type into a search box, best first. Sites match every word as written, so anything they might write
+     * another way (initials, curly apostrophes, subtitles, punctuation) is left out rather than risked.
+     */
+    fun queries(b: Book): List<String> {
+        fun tidy(s: String) = s.lowercase().replace(Regex("[\u2018\u2019\u02BC`´]"), "'").replace(Regex("[^\\p{L}\\p{N}'-]+"), " ").replace(Regex("(^|\\s)[-']+|[-']+(?=\\s|$)"), "$1").replace(Regex("\\s+"), " ").trim()
+        val t = tidy(shortTitle(b.title)); val by = b.authors.firstOrNull()?.let(::surname).orEmpty()
+        val plain = t.split(' ').filter { '\'' !in it }.joinToString(" ")
+        return listOfNotNull("$t $by".trim(), t, "$plain $by".trim().takeIf { plain != t && words(plain).count { w -> w !in noise } >= 2 }).filter { it.isNotEmpty() }.distinct()
+    }
+
     /** Title without the parts sellers add: "Dune: Book One in the Dune Chronicles" → "Dune". */
     fun shortTitle(t: String) = t.substringBefore(" (").let { b -> b.substringBefore(": ").let { if (words(it).any { w -> w !in noise }) it else b } }.trim()
 
@@ -58,7 +78,7 @@ object Matcher {
         val want = strong(shortTitle(b.title))
         val hit = want.count { it in have }
         if (hit < want.size && hit < want.size * 0.8) return "Another book"
-        val surnames = b.authors.map { a -> words(a).last() }
+        val surnames = b.authors.map(::surname).filter { it.isNotEmpty() }
         val author = surnames.isEmpty() || surnames.any { it in have }
         // One- or two-word titles match all sorts: the author has to be there too.
         if (!author && (want.size <= 2 || c.kind == Copy.Kind.TORRENT)) return "Another author"
@@ -145,14 +165,14 @@ object Matcher {
 }
 
 /** A Stremio addon that offers audiobooks (its catalogue can be searched, and its streams are the book's files). */
-class BookAddon(link: String, private val http: OkHttpClient = Web.client) {
-    val base = link.trim().removeSuffix("/").removeSuffix("/manifest.json").replace(Regex("^stremio://"), "https://")
+class BookAddon(link: String, private val http: OkHttpClient = Web.patient) {
+    val base = address(link).removeSuffix("/").removeSuffix("/manifest.json")
     var name = base.substringAfter("://").substringBefore('/'); private set
     private var catalogs: List<Pair<String, String>>? = null
 
     /** Reads what the addon offers; complains when it can't search for books. */
     suspend fun load(): BookAddon {
-        val j = JSONObject(Web.text("$base/manifest.json", http))
+        val j = JSONObject(ask("$base/manifest.json", http))
         name = j.str("name") ?: name
         catalogs = j.optJSONArray("catalogs").objects().filter { c ->
             val t = c.optString("type"); val searchable = c.optJSONArray("extra").objects().any { it.optString("name") == "search" } || "search" in c.optJSONArray("extraSupported").strings()
@@ -165,24 +185,61 @@ class BookAddon(link: String, private val http: OkHttpClient = Web.client) {
     suspend fun search(q: String): List<Copy> {
         val c = catalogs ?: load().catalogs!!
         return c.flatMap { (type, id) ->
-            JSONObject(Web.text("$base/catalog/${enc(type)}/${enc(id)}/search=${enc(q)}.json", http)).optJSONArray("metas").objects().mapNotNull { m ->
+            JSONObject(ask("$base/catalog/${enc(type)}/${enc(id)}/search=${enc(q)}.json", http)).optJSONArray("metas").objects().mapNotNull { m ->
                 val d = listOfNotNull(m.str("name"), m.str("description"), m.str("releaseInfo")).joinToString(" · ")
+                val (hash, magnet) = torrentIn(m.optString("id"))
                 Copy(m.str("name")?.let { n -> n + (Regex("(?i)\\b(m4b|mp3|flac|m4a)\\b").find(d)?.value?.let { f -> if (n.contains(f, true)) "" else " $f" } ?: "") + (if (m.str("description") != null) " · " + m.str("description")!!.replace("\n", " · ").take(160) else "") } ?: return@mapNotNull null,
                     Copy.Kind.ADDON, name, com.zapline.iptv.stream.StremioAddon.sizeFrom(d), ready = when { Regex("⏳|will download|not cached|uncached|adds to", RegexOption.IGNORE_CASE).containsMatchIn(d) -> false; Regex("⚡|instant|\\bcached", RegexOption.IGNORE_CASE).containsMatchIn(d) -> true; else -> null },
-                    ref = "$base/stream/${enc(m.str("type") ?: type)}/${enc(m.optString("id"))}.json")
+                    hash = hash, magnet = magnet, ref = "$base/stream/${enc(m.str("type") ?: type)}/${enc(m.optString("id"))}.json")
             }
-        }
+        }.ifEmpty { trouble(q)?.let { throw java.io.IOException(it) }; emptyList() }
     }
 
+    /**
+     * An addon answers "no results" even when the place it searches is down. BusTAudioBooks says what really happened
+     * at another address; other addons don't have it, and then an empty list is just an empty list.
+     */
+    private suspend fun trouble(q: String): String? = try {
+        val (code, body) = Web.answer("$base/app/search?q=${enc(q)}", http)
+        if (code < 500) null else JSONObject(body).str("error")?.let(::plainly)
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
     companion object {
+        /** stremio:// links are https, except to an addon running on this phone or the home network. */
+        fun address(link: String): String = link.trim().let { l ->
+            val rest = l.removePrefix("stremio://"); if (rest == l) return l
+            (if (local(rest)) "http://" else "https://") + rest
+        }
+        private fun local(rest: String) = Regex("^(localhost|127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)").containsMatchIn(rest)
+
+        fun plainly(e: String): String = when {
+            Regex("(?i)no search source").containsMatchIn(e) -> "It has nowhere to search. Open its set-up page and add a search source."
+            Regex("(?i)cloudflare").containsMatchIn(e) -> "The site it searches wants a human check, which the addon can't answer."
+            Regex("(?i)fetch failed|enotfound|econn|etimedout|timeout|timed out|aborted").containsMatchIn(e) -> "The addon is running, but the site it searches can't be reached."
+            else -> Regex("(?i)http (\\d{3})").find(e)?.let { "The site it searches answered with an error (${it.groupValues[1]})." } ?: e.take(160)
+        }
+
+        private suspend fun ask(url: String, http: OkHttpClient): String = try { Web.text(url, http) }
+            catch (e: java.net.ConnectException) { throw java.io.IOException(if (local(url.substringAfter("://"))) "The addon isn't running. Start it again, then retry." else "The addon didn't answer.", e) }
+            catch (e: java.net.SocketTimeoutException) { throw java.io.IOException("The addon took too long to answer.", e) }
+
+        /** The torrent behind a result, when its id says so (BusTAudioBooks packs it in). */
+        private fun torrentIn(id: String): Pair<String?, String?> = runCatching {
+            val o = JSONObject(String(java.util.Base64.getUrlDecoder().decode(id.substringAfter(':')), Charsets.UTF_8))
+            val m = o.str("m")?.takeIf { it.startsWith("magnet:") }
+            val h = (o.str("h") ?: m?.let(Torznab::hashOf))?.lowercase()?.takeIf { Regex("[a-f0-9]{40}").matches(it) } ?: return@runCatching null to null
+            h to (m ?: "magnet:?xt=urn:btih:$h")
+        }.getOrDefault(null to null)
+
         /** The book's files from an addon, or a message saying what it's waiting for. */
-        suspend fun files(ref: String, http: OkHttpClient = Web.client): List<Track> {
-            val s = JSONObject(Web.text(ref, http)).optJSONArray("streams").objects()
+        suspend fun files(ref: String, http: OkHttpClient = Web.patient): List<Track> {
+            val s = JSONObject(ask(ref, http)).optJSONArray("streams").objects()
+            val now = System.currentTimeMillis()
             val t = s.mapNotNull { o ->
                 val url = o.str("url")?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
                 val h = o.optJSONObject("behaviorHints")
                 val head = h?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { r -> r.keys().asSequence().associateWith { r.optString(it) } } ?: emptyMap()
-                Track(url, h?.str("filename") ?: (o.str("title") ?: o.str("description") ?: o.str("name") ?: "").lines().first(), h?.optLong("videoSize") ?: 0, headers = head)
+                Track(url, h?.str("filename") ?: (o.str("title") ?: o.str("description") ?: o.str("name") ?: "").lines().first(), h?.optLong("videoSize") ?: 0, headers = head, page = ref, got = now)
             }
             if (t.isEmpty()) throw NotReady((s.firstNotNullOfOrNull { it.str("title") ?: it.str("description") } ?: "The addon has no files for this yet.").replace(Regex("^[⏳⚠️\\s]+"), ""))
             return t
@@ -223,23 +280,43 @@ class BookFinder(
     private val addons: () -> List<BookAddon>,
     private val indexers: () -> List<Torznab>,
     private val free: LibriVox = LibriVox(),
+    private val grace: Long = 8_000,
 ) {
     suspend fun find(b: Book): Found = coroutineScope {
-        val notes = java.util.Collections.synchronizedList(ArrayList<String>())
-        val short = Matcher.shortTitle(b.title)
-        val q = (short + " " + (b.authors.firstOrNull() ?: "")).trim()
-        suspend fun <T> tryTo(who: String, f: suspend () -> List<T>): List<T> = withTimeoutOrNull(20_000) { try { f() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notes += "$who: ${e.message ?: "no answer"}"; emptyList() } } ?: run { notes += "$who took too long"; emptyList() }
-        val jobs = buildList {
+        // What the places that can search for any book had to say, and the rest (which only matters for the details).
+        val main = java.util.Collections.synchronizedList(ArrayList<String>()); val side = java.util.Collections.synchronizedList(ArrayList<String>())
+        val short = Matcher.shortTitle(b.title); val qs = Matcher.queries(b)
+        suspend fun <T> tryTo(who: () -> String, notes: MutableList<String>, limit: Long = 20_000, f: suspend () -> List<T>): List<T> = withTimeoutOrNull(limit) { try { f() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notes += "${who()}: ${e.message ?: "no answer"}"; emptyList() } } ?: run { notes += "${who()} took too long"; emptyList() }
+        /** Each wording in turn until one finds this book. */
+        suspend fun each(f: suspend (String) -> List<Copy>): List<Copy> { val l = ArrayList<Copy>(); for (q in qs) { l += f(q); if (l.any { Matcher.reject(it, b) == null }) break }; return l }
+        val searchers = addons(); val index = if (hasKey()) indexers() else emptyList()
+        val quick = buildList {
             b.archive?.let { a -> add(async { listOf(Copy("${b.title} – ${b.author}", Copy.Kind.FREE, "LibriVox", ready = true, ref = a)) }) }
-            if (b.archive == null) add(async { tryTo("LibriVox") { free.search(q, 6).filter { f -> Matcher.words(f.title).containsAll(Matcher.words(short)) }.map { Copy("${it.title} – ${it.author} (free recording)", Copy.Kind.FREE, "LibriVox", ready = true, ref = it.archive) } } })
-            if (hasKey()) add(async { tryTo("Your TorBox") { torbox.library().map { Copy(it.name, Copy.Kind.LIBRARY, "Your TorBox", it.size, ready = it.ready, hash = it.hash, ref = "${it.type}:${it.id}") } } })
-            addons().forEach { a -> add(async { tryTo(a.name) { a.search(q).ifEmpty { a.search(short) } } }) }
-            if (hasKey()) indexers().forEach { t -> add(async { tryTo(t.name) { t.search(q).ifEmpty { t.search(short) } } }) }
+            if (b.archive == null) add(async { tryTo({ "LibriVox" }, side) { free.search((short + " " + (b.authors.firstOrNull() ?: "")).trim(), 6).filter { f -> Matcher.words(f.title).containsAll(Matcher.words(short)) }.map { Copy("${it.title} – ${it.author} (free recording)", Copy.Kind.FREE, "LibriVox", ready = true, ref = it.archive) } } })
+            if (hasKey()) add(async { tryTo({ "Your TorBox" }, side) { torbox.library().map { Copy(it.name, Copy.Kind.LIBRARY, "Your TorBox", it.size, ready = it.ready, hash = it.hash, ref = "${it.type}:${it.id}") } } })
         }
-        val all = jobs.awaitAll().flatten()
+        val slow = buildList {
+            // An addon reads a dozen pages for each search, so it gets longer, above all when it runs on the phone itself.
+            searchers.forEach { a -> add(async { tryTo({ a.name }, main, 60_000) { each(a::search) } }) }
+            index.forEach { t -> add(async { tryTo({ t.name }, main, 40_000) { each(t::search) } }) }
+        }
+        val near = quick.awaitAll().flatten()
+        // With something to play already, the slow places get a few more seconds, not a minute.
+        withTimeoutOrNull(if (near.any { it.ready == true && Matcher.reject(it, b) == null }) grace else 60_000L) { slow.awaitAll() }
+        val all = near + slow.flatMap { j -> if (j.isCompleted) j.await() else { j.cancel(); emptyList() } }
         val ask = all.filter { it.kind == Copy.Kind.TORRENT && it.hash != null }.map { it.hash!! }
         val cached = if (ask.isEmpty()) emptySet() else runCatching { torbox.cachedHashes(ask) }.getOrDefault(emptySet())
-        Found(Matcher.rank(all.map { if (it.kind == Copy.Kind.TORRENT) it.copy(ready = it.hash in cached) else it }, b), notes)
+        val copies = Matcher.rank(all.map { if (it.kind == Copy.Kind.TORRENT) it.copy(ready = it.hash in cached) else it }, b)
+        val asked = searchers.map { it.name } + index.map { it.name }
+        val others = copies.count { it.copy.kind != Copy.Kind.LIBRARY }
+        Found(copies, main + side, when {
+            copies.any { it.reason == null } -> null
+            main.isNotEmpty() -> main.first()
+            others > 0 -> "Found $others results, but none look like this book. Check them under Copies."
+            asked.isNotEmpty() -> "${asked.joinToString(" and ")} found nothing for this book."
+            hasKey() -> "It isn't in your TorBox account, and nothing is set up to search for new books. Add an audiobook addon in Settings, or open a magnet link for it."
+            else -> "Nothing is set up to find this book yet. Add an audiobook addon or your TorBox key in Settings, or try a free classic."
+        })
     }
 
     data class Opened(val tracks: List<Track>, val text: Track?)
@@ -248,7 +325,8 @@ class BookFinder(
     suspend fun open(c: Copy, b: Book, status: (String) -> Unit = {}): Opened = withContext(Dispatchers.IO) {
         when (c.kind) {
             Copy.Kind.FREE -> Opened(free.tracks(c.ref!!), null)
-            Copy.Kind.ADDON -> {
+            // With a TorBox key the app fetches it itself: the addon is then only needed for searching, not every time the book is played.
+            Copy.Kind.ADDON -> (if (c.hash != null && c.magnet != null && hasKey()) try { open(c.copy(kind = Copy.Kind.TORRENT, ref = null), b, status) } catch (_: com.zapline.iptv.stream.TorBoxException) { null } else null) ?: run {
                 var l: List<Track>? = null; var waited = 0
                 while (l == null) {
                     try { l = BookAddon.files(c.ref!!) } catch (e: NotReady) { status(e.message!!); if (waited > 20 * 60) throw e; kotlinx.coroutines.delay(8_000); waited += 8 }
@@ -270,4 +348,41 @@ class BookFinder(
 
     /** The link to play [t] from right now. */
     suspend fun link(t: Track): String = if (!t.where.startsWith("torbox:")) t.where else t.where.split(':').let { torbox.fileUrl(it[1], it[2].toLong(), it[3].toInt()) }
+}
+
+/**
+ * Working web links for tracks. Debrid links stop working after a few hours and a book takes days, so they're asked
+ * for again when they're old or refused: from TorBox, or from the addon page they came from.
+ */
+class Links(private val finder: BookFinder, private val now: () -> Long = System::currentTimeMillis) {
+    private val life = 2 * 3600_000L
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private val pages = HashMap<String, Pair<List<Track>, Long>>()
+    private val refused = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun key(t: Track) = t.page.orEmpty() + "|" + t.where
+
+    fun renewable(t: Track) = t.page != null || t.where.startsWith("torbox:")
+
+    fun get(t: Track): String {
+        if (!renewable(t)) return t.where
+        val k = key(t)
+        if (t.page != null && k !in refused && now() - t.got < life) return t.where
+        known[k]?.takeIf { now() - it.second < life }?.let { return it.first }
+        val url = if (t.page == null) kotlinx.coroutines.runBlocking { finder.link(t) } else try { fromPage(t) } catch (e: java.io.IOException) {
+            // Old, but nobody has said it's dead: worth a try when the addon isn't there to ask.
+            if (k !in refused) return t.where
+            throw java.io.IOException("This book's link has run out, and the addon it came from can't renew it. ${e.message}", e)
+        }
+        known[k] = url to now()
+        return url
+    }
+
+    /** The link was refused: the next [get] fetches a new one. */
+    fun forget(t: Track) { val k = key(t); known.remove(k); refused += k; if (t.page != null) synchronized(pages) { pages.remove(t.page) } }
+
+    /** One question to the addon brings the links of every part, so parts asked for together wait for the same answer. */
+    private fun fromPage(t: Track): String = synchronized(pages) {
+        val l = pages[t.page]?.takeIf { now() - it.second < life }?.first ?: kotlinx.coroutines.runBlocking { BookAddon.files(t.page!!) }.also { pages[t.page!!] = it to now() }
+        (l.firstOrNull { it.name == t.name && it.size == t.size } ?: l.firstOrNull { it.name == t.name } ?: l.singleOrNull())?.where ?: throw java.io.IOException("The addon no longer has this part.")
+    }
 }
