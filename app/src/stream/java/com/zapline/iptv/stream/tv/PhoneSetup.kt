@@ -77,11 +77,11 @@ class PhoneSetup(private val ctx: Context?, private val current: () -> Pair<Stri
         send("200 OK", page("""
             <h2>Zapline Stream on your TV</h2>
             <form method="post">
-              <label>TorBox API key</label>
-              <input name="key" value="${esc(key)}" placeholder="From torbox.app → Settings" autocomplete="off">
               <label>Addon links (one per line)</label>
               <textarea name="addons" rows="5" placeholder="https://…/manifest.json">${esc(addons)}</textarea>
-              <p class="hint">Your MediaFusion (or Torrentio, Comet…) link, set up with your TorBox key.</p>
+              <p class="hint">Your MediaFusion (or Torrentio, Comet…) link, set up with your debrid service.</p>
+              <label>TorBox API key (optional)</label>
+              <input name="key" value="${esc(key)}" placeholder="Only if your addon sends plain torrents" autocomplete="off">
               <button>Send to TV</button>
             </form>"""))
     }

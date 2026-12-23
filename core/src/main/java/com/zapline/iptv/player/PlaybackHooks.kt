@@ -7,10 +7,25 @@ import com.zapline.iptv.model.Channel
  * have to be fetched first, extra subtitles, skip times, and where watching got to.
  */
 object PlaybackHooks {
-    data class Subtitle(val url: String, val lang: String, val label: String)
+    data class Subtitle(val url: String, val lang: String, val label: String, val note: String = "")
+
+    data class Mark(val title: String, val startMs: Long, val endMs: Long)
+
+    /** Tracks chosen for a show, so every episode opens the same way. */
+    data class Tracks(val audioLang: String? = null, val audioLabel: String? = null, val subtitles: Boolean? = null, val subLang: String? = null)
+
+    /** About the item playing and what's around it, for the page under the picture. */
+    data class About(val title: String, val line: String? = null, val text: String? = null, val art: String? = null, val seasonLabel: String? = null)
 
     /** A version turned into something playable. */
-    data class Resolved(val channel: Channel, val subtitles: List<Subtitle> = emptyList(), val resumeMs: Long = 0)
+    data class Resolved(
+        val channel: Channel,
+        val resumeMs: Long = 0,
+        /** Found while the film is already starting, so they never hold it up. */
+        val subtitles: (suspend () -> List<Subtitle>)? = null,
+        /** The file's own chapters. */
+        val chapters: (suspend () -> List<Mark>)? = null,
+    )
 
     /** A segment to offer skipping: label ("Skip intro") and its range in ms. */
     data class Skip(val label: String, val startMs: Long, val endMs: Long)
@@ -31,6 +46,21 @@ object PlaybackHooks {
         /** When to offer the next episode (credits start), or null to wait for the end. */
         fun upNextAt(entry: PlayEntry, durMs: Long): Long? = null
         fun progress(entry: PlayEntry, ch: Channel, posMs: Long, durMs: Long) {}
+        /** Text of one of the subtitles offered for the film. */
+        suspend fun subtitleText(s: Subtitle): com.zapline.iptv.stream.SubtitleText? = null
+        /** Chapters arrived for [entry] (some name the intro and credits). */
+        fun chapters(entry: PlayEntry, marks: List<Mark>, durMs: Long) {}
+        /** The version to switch to when [ch] keeps stopping to load, or null. */
+        fun lighter(entry: PlayEntry, ch: Channel): Int? = null
+        /** Change to a lighter version without asking. */
+        val autoLighter: Boolean get() = false
+        /** Connection speed seen while playing. */
+        fun measured(mbps: Double) {}
+        fun tracks(entry: PlayEntry): Tracks? = null
+        fun rememberTracks(entry: PlayEntry, t: Tracks) {}
+        fun about(entry: PlayEntry): About? = null
+        /** Parts of the film to mark on the seek bar (intro, recap, credits). */
+        fun segments(entry: PlayEntry, durMs: Long): List<Skip> = emptyList()
         /** Skip intros without asking. */
         val autoSkip: Boolean get() = false
         /** Plain-text line under the title in the player ("S01E02 · Cat's in the Bag"). */

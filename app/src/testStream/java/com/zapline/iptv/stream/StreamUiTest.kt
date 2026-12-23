@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -125,21 +126,25 @@ class StreamUiTest {
         scenario = ActivityScenario.launch(StreamActivity::class.java)
         waitFor("setup") { has("Zapline Stream") }
         shot("01-setup", 300)
-        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("k".repeat(32))
-        compose.onNodeWithText("Continue").performClick()
-        // Second step: where sources come from (TorBox no longer searches).
-        waitFor("sources step") { has("One more step") }
+        // One step: an addon link. No TorBox key is asked for unless the addon needs it.
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(server.url("/addon/manifest.json").toString())
-        shot("01b-sources", 300)
-        compose.onNodeWithText("Check and save").performClick()
-        waitFor("home rows", 60_000) { has("Popular films") }
+        compose.onNodeWithText("My addon needs a TorBox key").performClick()
+        compose.waitForIdle()
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("k".repeat(32))
+        compose.onNodeWithText("Save").performClick()
+        waitFor("key checked") { has("aaron@example.com", substring = true) }
+        shot("01b-sources", 1500)
+        compose.onNodeWithText("Connect").performClick()
+        waitFor("home rows", 60_000) { has("Top 10 films") }
         shot("02-home", 6000)
 
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         waitFor("account") { has("aaron@example.com", substring = true) }
         shot("03-settings", 500)
 
-        compose.onNodeWithText("Search").performClick()
+        compose.onNodeWithContentDescription("Search").performClick()
+        waitFor("genres") { has("Browse") }
+        shot("03b-discover", 3000)
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Breaking Bad")
         // Suggestions as you type (from real titles), then the full results underneath.
         waitFor("suggestions") { has("Bryan Cranston", substring = true) }
@@ -173,7 +178,7 @@ class StreamUiTest {
         val e2 = PlayQueue.items[1]
         val r2 = runBlocking { PlaybackHooks.resolver!!.resolve(e2, e2.variants[0]) {} }
         assertEquals("https://cdn.example/play/1.mkv", r2.channel.url)
-        assertTrue("subtitles found", r.subtitles.isNotEmpty())
+        assertTrue("subtitles found", runBlocking { r.subtitles!!() }.isNotEmpty())
 
         // The shared player opens it: version list shows readable source labels, audio sync is there.
         val player = ActivityScenario.launch(PlayerActivity::class.java)
@@ -209,6 +214,27 @@ class StreamUiTest {
         player.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         player.onActivity { a -> assertTrue("unparked", !pane(a).parked); assertTrue("same player kept", pane(a).player === exo) }
 
+        // Downloaded subtitles and chapters, as they look over the picture and in the upright view.
+        fun put(a: PlayerActivity, field: String, v: Any?) {
+            val f = com.zapline.iptv.player.Pane::class.java.getDeclaredField("$field\$delegate").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST") (f.get(pane(a)) as androidx.compose.runtime.MutableState<Any?>).value = v
+        }
+        fun playerShot(name: String) {
+            val end = System.currentTimeMillis() + 1500
+            while (System.currentTimeMillis() < end) { compose.mainClock.advanceTimeBy(100); ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(60) }
+            player.onActivity { a ->
+                val v = a.window.decorView
+                val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(android.graphics.Canvas(b))
+                File("build/streamshots/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        player.onActivity { a ->
+            put(a, "extSubs", listOf(PlaybackHooks.Subtitle("x", "eng", "English", "Made for this version"), PlaybackHooks.Subtitle("y", "eng", "English 2")))
+            put(a, "extText", SubtitleText(listOf(Cue(0, 9_999_999, "- My name is Walter Hartwell White.\n- I live at 308 Negra Arroyo Lane."))))
+            put(a, "chapters", listOf(PlaybackHooks.Mark("Cold open", 0, 230_000), PlaybackHooks.Mark("Opening", 230_000, 260_000), PlaybackHooks.Mark("Breakfast", 260_000, 900_000)))
+        }
+        playerShot("08-player-subs")
+
         // Vertical (upright full-screen) view has the same gestures.
         player.onActivity { a ->
             val f = PlayerActivity::class.java.getDeclaredField("host").apply { isAccessible = true }
@@ -221,6 +247,7 @@ class StreamUiTest {
             swipe(androidx.compose.ui.geometry.Offset(width * 0.8f, height * 0.7f), androidx.compose.ui.geometry.Offset(width * 0.8f, height * 0.3f), 400)
         }
         compose.waitForIdle()
+        // (No screenshot here: this view draws the picture on a hardware layer the test renderer doesn't have.)
         assertTrue("volume went up in vertical view", am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > 2)
         player.close()
     }

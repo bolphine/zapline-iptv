@@ -12,8 +12,8 @@ val keyProps = Properties().apply {
 // Versions of the two apps (the release workflows read these lines).
 val iptvVersion = "2.3"
 val iptvVersionCode = 20
-val streamVersion = "1.6"
-val streamVersionCode = 7
+val streamVersion = "2.0"
+val streamVersionCode = 8
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 
@@ -110,6 +110,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-extractor:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3")
     // Software audio decoding (DTS, TrueHD, AC-3/E-AC-3) for phones without those decoders.
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
 

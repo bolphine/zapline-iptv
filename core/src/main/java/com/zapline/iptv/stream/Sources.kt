@@ -75,15 +75,20 @@ data class PickRules(
     val minSeeders: Int = 3,
     /** Words to always avoid, e.g. "HDCAM", a release group. */
     val blockWords: List<String> = emptyList(),
+    /** Torrents and Usenet posts can be opened (a TorBox key is set). Without one, only the addon's own links play. */
+    val canFetch: Boolean = true,
 )
 
 /** Sorts sources best first, the way a person would pick: instant, sharpest the phone can show, best sound, then most seeds. */
 object Picker {
+    const val NEEDS_KEY = "Needs a TorBox key"
+
     data class Ranked(val source: Source, val score: Double, val reason: String?)
 
     /** Why a source can't be used at all (wrong episode, cam copy…), or null. */
     fun reject(s: Source, r: PickRules, season: Int?, episode: Int?): String? {
         val rel = s.release
+        if (!r.canFetch && s.kind != Source.Kind.DIRECT) return NEEDS_KEY
         if (rel.junk) return "${rel.source.label} copy"
         if (rel.threeD) return "3D"
         if (r.blockWords.any { w -> w.isNotBlank() && s.title.contains(w, ignoreCase = true) }) return "Blocked word"
@@ -139,6 +144,21 @@ object Picker {
             }
             .sortedWith(compareByDescending<Ranked> { it.score }.thenByDescending { it.source.seeders }.thenByDescending { it.source.sizeBytes })
     }
+
+    /** Rough bitrate of a film or episode in Mb/s, from its size; null when unknown. */
+    fun mbps(s: Source, runtimeMin: Int?): Double? =
+        if (runtimeMin == null || runtimeMin <= 0 || s.sizeBytes <= 0 || s.release.pack) null else s.sizeBytes * 8.0 / (runtimeMin * 60.0) / 1_000_000
+
+    /**
+     * What to switch to when [playing] keeps stopping to load: the best version that's clearly lighter (by size when
+     * known, by resolution otherwise) and starts at once. Null when nothing lighter is worth it.
+     */
+    fun lighter(playing: Source, usable: List<Source>): Source? = usable.filter { c ->
+        c.key != playing.key && c.instant && when {
+            c.sizeBytes > 0 && playing.sizeBytes > 0 && c.release.pack == playing.release.pack -> c.sizeBytes < playing.sizeBytes * 0.6
+            else -> c.release.height in 1 until playing.release.height
+        }
+    }.maxWithOrNull(compareBy<Source>({ if (it.release.height == playing.release.height) 1 else 0 }, { it.release.height }, { it.sizeBytes }))
 
     /** Usable sources, best first. */
     fun usable(sources: List<Source>, r: PickRules, season: Int? = null, episode: Int? = null, runtimeMin: Int? = null): List<Source> =

@@ -84,6 +84,91 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     /** Fetching a source's link right now (switching takes a few seconds; the source list waits for it). */
     var fetchingLink by mutableStateOf(false); private set
 
+    // ---- downloaded subtitles, drawn by the app so their timing can be moved while watching ----
+    var extSubs by mutableStateOf<List<PlaybackHooks.Subtitle>>(emptyList()); private set
+    var extSel by mutableIntStateOf(-1); private set
+    var extText by mutableStateOf<com.zapline.iptv.stream.SubtitleText?>(null); private set
+    var extLoading by mutableStateOf(false); private set
+    /** Milliseconds the downloaded subtitles are shifted by: plus = later. */
+    var subDelayMs by androidx.compose.runtime.mutableLongStateOf(0L)
+    private var subJob: Job? = null
+    private var lateJob: Job? = null
+    private var tracksApplied = false
+
+    // ---- chapters ----
+    var chapters by mutableStateOf<List<PlaybackHooks.Mark>>(emptyList()); private set
+    fun chapterAt(ms: Long): PlaybackHooks.Mark? = chapters.lastOrNull { it.startMs <= ms }
+
+    /** Next or previous chapter; "previous" goes to this chapter's start first, like a disc player. */
+    fun stepChapter(delta: Int): Boolean {
+        val p = player ?: return false
+        val i = chapters.indexOfLast { it.startMs <= p.currentPosition }
+        val to = if (delta > 0) i + 1 else if (i >= 0 && p.currentPosition - chapters[i].startMs > 4_000) i else i - 1
+        val c = chapters.getOrNull(to) ?: return false
+        p.seekTo(c.startMs); status = c.title
+        return true
+    }
+
+    // ---- too heavy for the connection ----
+    private val transferred = java.util.concurrent.atomic.AtomicLong()
+    private var lastTransferred = 0L
+    private var lastLoading = false
+    private val rates = ArrayList<Double>()
+    private val stalls = ArrayDeque<Long>()
+    private var lastSeekAt = 0L
+    private var wasReady = false
+    /** Variant to offer when this one keeps stopping to load; null when all is well. */
+    var lighterOffer by mutableStateOf<Int?>(null)
+
+    private val counter = object : androidx.media3.datasource.TransferListener {
+        override fun onTransferInitializing(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, net: Boolean) {}
+        override fun onTransferStart(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, net: Boolean) {}
+        override fun onBytesTransferred(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, net: Boolean, n: Int) { if (net) transferred.addAndGet(n.toLong()) }
+        override fun onTransferEnd(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, net: Boolean) {}
+    }
+
+    /** Every 2 s: how fast the file is arriving while the player is actually asking for more. */
+    private fun sampleSpeed(p: ExoPlayer) {
+        val now = transferred.get(); val got = now - lastTransferred
+        lastTransferred = now
+        val loading = p.isLoading
+        if (loading && lastLoading && got > 0) {
+            rates += got * 8.0 / 2.0 / 1_000_000
+            if (rates.size == 6 || rates.size % 30 == 0) PlaybackHooks.extras?.measured(rates.sorted()[(rates.size * 3) / 4])
+            if (rates.size > 200) rates.subList(0, 100).clear()
+        }
+        lastLoading = loading
+    }
+
+    private fun noteStall() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!hooked || now - lastSeekAt < 6_000) return
+        stalls.addLast(now)
+        while (stalls.isNotEmpty() && now - stalls.first() > 4 * 60_000) stalls.removeFirst()
+        if (stalls.size < 3) return
+        val e = entry ?: return; val ch = channel ?: return
+        val to = PlaybackHooks.extras?.lighter(e, ch) ?: return
+        stalls.clear()
+        if (PlaybackHooks.extras?.autoLighter == true) { pickVersion(to); status = "Too heavy for your connection right now: switching to a lighter version" }
+        else lighterOffer = to
+    }
+
+    // ---- voices and night listening ----
+    private var dynamics: android.media.audiofx.DynamicsProcessing? = null
+    /** 0 = as recorded, 1 = clearer voices, 2 = night (quiet parts up, loud parts down). */
+    var voiceMode by mutableIntStateOf(prefs.p.getInt("voiceMode", 0)); private set
+
+    fun chooseVoiceMode(m: Int) { voiceMode = m; prefs.p.edit().putInt("voiceMode", m).apply(); applyVoice() }
+
+    private fun applyVoice() {
+        val p = player ?: return
+        try {
+            dynamics?.release(); dynamics = null
+            if (voiceMode == 0 || android.os.Build.VERSION.SDK_INT < 28 || p.audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
+            dynamics = VoiceEffects.attach(p.audioSessionId, voiceMode)
+        } catch (_: Exception) { dynamics = null }
+    }
+
     // ---- resuming ----
     /** Where this file should have opened (ms), until it's confirmed it got there. */
     private var resumeTarget = 0L
@@ -210,11 +295,15 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         if (player != null) return
         if (!scopeAlive) { scope = MainScope(); scopeAlive = true }
         AudioSync.watch(ctx)
+        // Films: keep as much ready as memory allows (a wobble in the connection then goes unnoticed), and keep the last
+        // 30 s so skipping back doesn't go to the network. Live: a minute at most, or it drifts behind.
+        val heapMb = (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).let { if (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_LARGE_HEAP != 0) it.largeMemoryClass else it.memoryClass }
         val p = ExoPlayer.Builder(ctx, AudioSync.renderersFactory(ctx))
             .setLoadControl(
                 androidx.media3.exoplayer.DefaultLoadControl.Builder()
                     // Start as soon as 1.5 s is in after opening or a jump (default 2.5 s / 5 s), keep up to a minute ahead.
-                    .setBufferDurationsMs(20_000, 60_000, 1_500, 3_000)
+                    .setBufferDurationsMs(if (isVod) 60_000 else 20_000, if (isVod) 240_000 else 60_000, 1_500, 3_000)
+                    .apply { if (isVod) { setBackBuffer(30_000, true); setTargetBufferBytes((heapMb * 0.42).toInt().coerceIn(48, 260) * 1024 * 1024) } }
                     .build()
             )
             .setAudioAttributes(AudioAttributes.DEFAULT, slot == 0)   // only the main pane takes audio focus
@@ -236,8 +325,14 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         }
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) = handleError(error)
+            override fun onPositionDiscontinuity(a: Player.PositionInfo, b: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) lastSeekAt = android.os.SystemClock.elapsedRealtime()
+            }
+            override fun onAudioSessionIdChanged(audioSessionId: Int) { applyVoice() }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_BUFFERING && wasReady && player?.playWhenReady == true) noteStall()
+                wasReady = state == Player.STATE_READY
                 if (state == Player.STATE_READY) {
                     checkResumeLanded()
                     error = null
@@ -256,10 +351,11 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-            override fun onTracksChanged(tracks: Tracks) { tracksTick++ }
+            override fun onTracksChanged(tracks: Tracks) { tracksTick++; if (!tracks.isEmpty) applyRemembered() }
         })
         p.volume = if (muted) 0f else 1f
         player = p
+        applyVoice()
         handler.removeCallbacks(watchdog)
         handler.postDelayed(watchdog, 2_000)
     }
@@ -270,6 +366,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         handler.removeCallbacks(parkTimeout)
         parked = false
         boost?.release(); boost = null
+        dynamics?.release(); dynamics = null
         handler.removeCallbacks(watchdog)
         clearBusy()
         saveProgress()
@@ -307,6 +404,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     private fun checkHealth() {
         val p = player ?: return
         val now = android.os.SystemClock.elapsedRealtime()
+        if (hooked) sampleSpeed(p)
         if (!p.playWhenReady || error != null || p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED) {
             stallSince = 0; frozenSince = 0; return
         }
@@ -499,6 +597,11 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         val atIndex = index; val atVariant = variantIndex
         fun same() = index == atIndex && variantIndex == atVariant && entry === e
         resolved = null
+        lateJob?.cancel(); subJob?.cancel()
+        // Another version of the same film keeps the subtitles that were on; another film starts clean.
+        if (lateKey != e.key) { extSubs = emptyList(); extSel = -1; extText = null; subDelayMs = 0; chapters = emptyList(); rates.clear() }
+        lateKey = e.key
+        tracksApplied = false; lighterOffer = null; stalls.clear(); wasReady = false
         buffering = true
         fetchingLink = true
         status = "Getting it ready…"
@@ -514,12 +617,13 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 castSink?.let { sink -> sink(e, ch, res.resumeMs); return@launch }
                 val p = player ?: return@launch
                 useHls = looksLikeHls(ch.url)
-                val src = buildSource(ctx, ch, useHls, res.subtitles)
+                val src = buildSource(ctx, ch, useHls, counter)
                 resumeTarget = res.resumeMs
                 if (res.resumeMs > 0) { p.setMediaSource(src, res.resumeMs); status = "Resuming from ${formatTime(res.resumeMs)}" } else p.setMediaSource(src)
                 p.prepare()
                 p.playWhenReady = !resumePaused
                 resumePaused = false
+                loadLate(e, res)
             } catch (c: CancellationException) {
                 throw c
             } catch (ex: Exception) {
@@ -533,6 +637,77 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                     playVariant(variantIndex + 1)
                 } else { status = null; error = msg + if (n > 1) "\nTried all $n versions." else "" }
             }
+        }
+    }
+
+    private var lateKey: String? = null
+
+    /** Subtitles and chapters, once the film itself is loading. */
+    private fun loadLate(e: PlayEntry, res: PlaybackHooks.Resolved) {
+        lateJob = scope.launch {
+            launch {
+                val marks = try { withContext(Dispatchers.IO) { res.chapters?.invoke() }.orEmpty() } catch (c: CancellationException) { throw c } catch (_: Exception) { emptyList() }
+                if (marks.size > 1) {
+                    chapters = marks
+                    var tries = 0
+                    while ((player?.duration ?: 0) <= 0 && tries++ < 60) kotlinx.coroutines.delay(500)
+                    PlaybackHooks.extras?.chapters(e, marks, player?.duration ?: 0)
+                }
+            }
+            val list = try { withContext(Dispatchers.IO) { res.subtitles?.invoke() }.orEmpty() } catch (c: CancellationException) { throw c } catch (_: Exception) { emptyList() }
+            extSubs = list
+            if (extSel >= 0 || list.isEmpty()) return@launch
+            // Wait to see what the file itself carries: its own subtitles are always in time, so they win.
+            var tries = 0
+            while (player?.currentTracks?.isEmpty != false && tries++ < 40) kotlinx.coroutines.delay(300)
+            val pref = PlaybackHooks.extras?.tracks(e)
+            val on = pref?.subtitles ?: prefs.subtitlesOn
+            if (on && !hasOwnSubtitles(pref?.subLang)) selectExternal(list.indexOfFirst { pref?.subLang != null && it.lang == pref.subLang }.coerceAtLeast(0), remember = false)
+        }
+    }
+
+    private fun hasOwnSubtitles(lang: String?): Boolean {
+        val want = lang?.take(2) ?: "en"
+        return player?.currentTracks?.groups?.any { g -> g.type == C.TRACK_TYPE_TEXT && (0 until g.length).any { i ->
+            val f = g.getTrackFormat(i)
+            g.isTrackSupported(i) && f.selectionFlags and C.SELECTION_FLAG_FORCED == 0 && (f.language == null || f.language!!.startsWith(want))
+        } } == true
+    }
+
+    /** The show's audio and subtitle choices from last time. */
+    private fun applyRemembered() {
+        if (tracksApplied || !hooked) return
+        tracksApplied = true
+        val e = entry ?: return
+        val t = PlaybackHooks.extras?.tracks(e) ?: return
+        val p = player ?: return
+        t.subtitles?.let { on -> if (extSel < 0) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !(on && hasOwnSubtitles(t.subLang))).build() }
+        val tracks = audioTracks()
+        val pick = tracks.firstOrNull { t.audioLabel != null && it.label == t.audioLabel } ?: tracks.firstOrNull { t.audioLang != null && it.group.getTrackFormat(it.index).language == t.audioLang }
+        if (pick != null && !pick.selected) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(pick.group.mediaTrackGroup, pick.index)).build()
+    }
+
+    private fun remember(change: (PlaybackHooks.Tracks) -> PlaybackHooks.Tracks) {
+        val e = entry ?: return
+        val ex = PlaybackHooks.extras?.takeIf { hooked } ?: return
+        ex.rememberTracks(e, change(ex.tracks(e) ?: PlaybackHooks.Tracks()))
+    }
+
+    /** Downloaded subtitles number [i], or -1 for none. If one doesn't download, the next is tried. */
+    fun selectExternal(i: Int, remember: Boolean = true) {
+        subJob?.cancel()
+        extSel = i; extText = null; subDelayMs = 0
+        val s = extSubs.getOrNull(i) ?: run { extSel = -1; return }
+        player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+        tracksTick++
+        if (remember) remember { it.copy(subtitles = true, subLang = s.lang) }
+        extLoading = true
+        subJob = scope.launch {
+            val t = try { withContext(Dispatchers.IO) { PlaybackHooks.extras?.subtitleText(s) } } catch (c: CancellationException) { throw c } catch (_: Exception) { null }
+            extLoading = false
+            if (t != null && t.cues.isNotEmpty()) extText = t
+            else if (i + 1 < extSubs.size && extSubs[i + 1].lang == s.lang) selectExternal(i + 1, remember = false)
+            else { extSel = -1; status = "Those subtitles didn't load" }
         }
     }
 
@@ -717,12 +892,14 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         listOfNotNull(res, br).joinToString(", ")
     }
 
-    val subtitlesOn: Boolean get() = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == false
+    val subtitlesOn: Boolean get() = extSel >= 0 || player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == false
 
     /** null turns subtitles off. */
     fun selectText(o: TrackOption?) {
         val p = player ?: return
         val b = p.trackSelectionParameters.buildUpon()
+        subJob?.cancel(); extSel = -1; extText = null
+        remember { it.copy(subtitles = o != null, subLang = o?.group?.getTrackFormat(o.index)?.language ?: it.subLang) }
         if (o == null) b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).clearOverridesOfType(C.TRACK_TYPE_TEXT)
         else b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, o.index))
         p.trackSelectionParameters = b.build()
@@ -732,6 +909,9 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     /** Subtitles on with the best default track (quick CC button). */
     fun subtitlesDefault(on: Boolean) {
         val p = player ?: return
+        if (!on) { subJob?.cancel(); extSel = -1; extText = null }
+        else if (extSubs.isNotEmpty() && !hasOwnSubtitles(null)) { selectExternal(0); return }
+        remember { it.copy(subtitles = on) }
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !on).clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
         tracksTick++
@@ -739,6 +919,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     fun selectAudio(o: TrackOption) {
         val p = player ?: return
+        remember { it.copy(audioLang = o.group.getTrackFormat(o.index).language, audioLabel = o.label) }
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, o.index)).build()
         tracksTick++
@@ -774,7 +955,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             out += "Audio" to listOfNotNull(codecName(a.sampleMimeType, a.codecs),
                 a.channelCount.takeIf { it > 0 }?.let { "$it ch" }, a.sampleRate.takeIf { it > 0 }?.let { "${it / 1000} kHz" }).joinToString(", ")
         }
-        out += "Buffered" to "%.1f s".format(p.totalBufferedDuration / 1000f)
+        out += "Ready ahead" to "%.0f s".format(p.totalBufferedDuration / 1000f)
+        if (rates.isNotEmpty()) out += "Connection" to "%.0f Mbps while loading".format(rates.sorted()[rates.size * 3 / 4])
         if (saverActive) out += "Data saver" to "On, up to 720p"
         out += "Container" to if (useHls) "HLS" else "Direct stream"
         channel?.url?.let { u -> try { java.net.URI(u).host }catch (_: Exception) { null } }?.let { out += "Server" to it }
@@ -816,27 +998,25 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             else -> mime.substringAfter('/')
         }
 
-        fun buildSource(ctx: Context, ch: Channel, hls: Boolean, subtitles: List<PlaybackHooks.Subtitle> = emptyList()): MediaSource {
+        /** One connection pool for debrid links: jumping around a film reuses the open connection instead of making a new one. */
+        private val pool by lazy {
+            okhttp3.OkHttpClient.Builder().connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS).readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .connectionPool(okhttp3.ConnectionPool(4, 5, java.util.concurrent.TimeUnit.MINUTES)).build()
+        }
+
+        fun buildSource(ctx: Context, ch: Channel, hls: Boolean, counter: androidx.media3.datasource.TransferListener? = null): MediaSource {
             val headers = HashMap<String, String>()
             ch.referrer?.let { headers["Referer"] = it }
             ch.origin?.let { headers["Origin"] = it }
-            val http = DefaultHttpDataSource.Factory()
+            val http: androidx.media3.datasource.DataSource.Factory = if (counter != null && !hls)
+                androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(pool).setUserAgent(ch.userAgent ?: DEFAULT_USER_AGENT).setDefaultRequestProperties(headers).setTransferListener(counter)
+            else DefaultHttpDataSource.Factory()
                 .setUserAgent(ch.userAgent ?: DEFAULT_USER_AGENT)
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(20_000)
                 .setDefaultRequestProperties(headers)
             val ds = DefaultDataSource.Factory(ctx, http)
-            if (subtitles.isNotEmpty() && !hls) {
-                // Side-loaded subtitles (OpenSubtitles) merged with the file's own tracks.
-                val subs = subtitles.map { s ->
-                    MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(s.url))
-                        .setMimeType(if (s.url.contains(".vtt", true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
-                        .setLanguage(s.lang).setLabel(s.label).build()
-                }
-                return androidx.media3.exoplayer.source.DefaultMediaSourceFactory(ds, DefaultExtractorsFactory())
-                    .createMediaSource(MediaItem.Builder().setUri(ch.url).setSubtitleConfigurations(subs).build())
-            }
             return if (hls) {
                 HlsMediaSource.Factory(ds)
                     .setAllowChunklessPreparation(true)

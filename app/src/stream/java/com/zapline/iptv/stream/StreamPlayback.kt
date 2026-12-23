@@ -1,5 +1,9 @@
 package com.zapline.iptv.stream
 
+import com.zapline.iptv.media.Chapter
+import com.zapline.iptv.media.FileByteSource
+import com.zapline.iptv.media.HttpByteSource
+import com.zapline.iptv.media.MediaProbe
 import com.zapline.iptv.model.Channel
 import com.zapline.iptv.player.PlayEntry
 import com.zapline.iptv.player.PlaybackHooks
@@ -72,33 +76,45 @@ class StreamPlayback(
         // Downloaded: play the file on the phone (works offline).
         if (slot == 0) downloads?.localFile(t.key)?.let { f ->
             bg.launch { loadSkips(t) }
-            val prev = library.progress(t.title.id, t.season, t.ep)
-            val resume = if (prev != null && !prev.finished && prev.positionMs > 30_000) prev.positionMs - 3_000 else 0L
             return PlaybackHooks.Resolved(Channel(name = "Downloaded · " + (downloads.find(t.key)?.label ?: ""), url = android.net.Uri.fromFile(f).toString(),
-                group = t.title.name, logo = t.title.poster), emptyList(), resume)
+                group = t.title.name, logo = t.title.poster), resumeAt(t), subtitles = { findSubtitles(t, f.name) },
+                chapters = { kotlinx.coroutines.withContext(Dispatchers.IO) { FileByteSource(f).use { MediaProbe.probe(it) } }.chapters.map { PlaybackHooks.Mark(it.title, it.startMs, it.endMs) } })
         }
         if (slot == 0 && pinned[t.key] == null) status("Finding the best version…")
         val list = sourcesFor(t)
-        if (list.isEmpty()) throw IllegalStateException(if (settings.torboxKey.isBlank()) "Add your TorBox API key in Settings." else "No sources found for this.")
+        if (list.isEmpty()) throw IllegalStateException(engine.peek(t)?.problem() ?: "No sources found for this.")
         val src = list.getOrNull(slot) ?: throw IllegalStateException("No more sources to try.")
-        // Skip times and subtitles load alongside the link.
-        val subsJob: kotlinx.coroutines.Deferred<List<Subtitle>>? = if (settings.subtitles) bg.async {
-            withTimeoutOrNull(5_000) { runCatching { subtitles.find(t.title.type, t.title.id, t.season, t.ep, settings.subtitleLangs) }.getOrNull() } ?: emptyList<Subtitle>()
-        } else null
         bg.launch { loadSkips(t) }
-        status(if (src.instant) "Starting ${src.release.resolutionLabel.ifEmpty { "it" }}…" else "Getting it ready on TorBox…")
+        status(if (src.instant) "Starting ${src.release.resolutionLabel.ifEmpty { "it" }}…" else "Getting it ready…")
         val link = engine.link(src, t) { status(it) }
         playedSource[entry.key + "#" + slot] = src
         if (t.title.isSeries) library.rememberRelease(t.title.id, src)
-        val prev = library.progress(t.title.id, t.season, t.ep)
-        val resume = if (prev != null && !prev.finished && prev.positionMs > 30_000) prev.positionMs - 3_000 else 0L
-        val subs = subsJob?.await().orEmpty().map { PlaybackHooks.Subtitle(it.url, it.lang, it.label) }
+        // Starting comes first: subtitles and chapters are fetched once the picture is on its way.
         return PlaybackHooks.Resolved(
             Channel(name = src.label(), url = link.url, group = t.title.name, logo = t.title.poster, userAgent = link.headers["User-Agent"],
                 referrer = link.headers["Referer"], origin = link.headers["Origin"]),
-            subs, resume,
+            resumeAt(t), subtitles = { findSubtitles(t, src.title) },
+            chapters = {
+                val http = HttpByteSource(TorBox.defaultClient, link.url, link.headers)
+                withTimeoutOrNull(20_000) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) { MediaProbe.probe(http) } }?.chapters.orEmpty()
+                    .map { PlaybackHooks.Mark(it.title, it.startMs, it.endMs) }
+            },
         )
     }
+
+    private fun resumeAt(t: Target): Long {
+        val prev = library.progress(t.title.id, t.season, t.ep)
+        return if (prev != null && !prev.finished && prev.positionMs > 30_000) prev.positionMs - 3_000 else 0L
+    }
+
+    private suspend fun findSubtitles(t: Target, release: String): List<PlaybackHooks.Subtitle> {
+        if (!settings.subtitles) return emptyList()
+        val l = withTimeoutOrNull(12_000) { runCatching { subtitles.find(t.title.type, t.title.id, t.season, t.ep, settings.subtitleLangs, release) }.getOrNull() }.orEmpty()
+        val r = Release.parse(release)
+        return l.map { PlaybackHooks.Subtitle(it.url, it.lang, it.label, if (Subtitles.match(r, release, it.release) >= 6) "Made for this version" else "") }
+    }
+
+    override suspend fun subtitleText(s: PlaybackHooks.Subtitle) = subtitles.load(Subtitle(s.url, s.lang, s.label))
 
     override fun failed(entry: PlayEntry, ch: Channel) {
         val t = targets[entry.key] ?: return
@@ -111,10 +127,15 @@ class StreamPlayback(
         bg.launch { runCatching { engine.prepare(t) }; loadSkips(t) }
     }
 
+    private val skipsLoaded = ConcurrentHashMap.newKeySet<String>()
+
     private suspend fun loadSkips(t: Target) {
-        if (segments.containsKey(t.key)) return
-        val s = runCatching { skips.get(t.title.id, t.season, t.ep, t.detail.tmdbId, if (t.title.isSeries) t.detail.tvdbId else null) }.getOrNull() ?: return
-        segments[t.key] = s
+        if (!skipsLoaded.add(t.key)) return
+        val s = runCatching { skips.get(t.title.id, t.season, t.ep, t.detail.tmdbId, if (t.title.isSeries) t.detail.tvdbId else null) }.getOrNull() 
+        if (s == null) { skipsLoaded.remove(t.key); return }
+        val had = segments[t.key]
+        // The databases' times were checked by people: they win over chapter names.
+        segments[t.key] = if (had == null) s else Segments(s.intro.ifEmpty { had.intro }, s.recap.ifEmpty { had.recap }, s.credits.ifEmpty { had.credits }, s.preview.ifEmpty { had.preview })
     }
 
     // ------------------------------------------------------------------------------------------ Extras
@@ -137,6 +158,47 @@ class StreamPlayback(
     }
 
     override val autoSkip: Boolean get() = settings.autoSkip
+    override val autoLighter: Boolean get() = settings.autoLighter
+
+    /** Chapters named "Opening", "Credits"… fill in where the skip databases know nothing about this episode. */
+    override fun chapters(entry: PlayEntry, marks: List<PlaybackHooks.Mark>, durMs: Long) {
+        val t = targets[entry.key] ?: return
+        val found = Segments.fromChapters(marks.map { Chapter(it.title, it.startMs, it.endMs) }, durMs)
+        if (found.isEmpty) return
+        val have = segments[t.key] ?: Segments()
+        segments[t.key] = Segments(have.intro.ifEmpty { found.intro }, have.recap.ifEmpty { found.recap }, have.credits.ifEmpty { found.credits }, have.preview.ifEmpty { found.preview })
+    }
+
+    override fun segments(entry: PlayEntry, durMs: Long): List<PlaybackHooks.Skip> {
+        val s = segments[targets[entry.key]?.key ?: return emptyList()] ?: return emptyList()
+        fun f(n: String, l: List<LongRange>) = l.map { PlaybackHooks.Skip(n, it.first, if (it.last < 0) durMs else it.last) }
+        return f("Recap", s.recap) + f("Intro", s.intro) + f("Credits", s.credits) + f("Preview", s.preview)
+    }
+
+    override fun lighter(entry: PlayEntry, ch: Channel): Int? {
+        val t = targets[entry.key] ?: return null
+        val slot = slotOf(ch.url)
+        val list = pinned[t.key] ?: engine.peek(t)?.usable ?: return null
+        val now = list.getOrNull(slot) ?: return null
+        val pick = Picker.lighter(now, list) ?: return null
+        return list.indexOfFirst { it.key == pick.key }.takeIf { it in entry.variants.indices }
+    }
+
+    override fun measured(mbps: Double) {
+        // Rises quickly, falls slowly: one bad evening on the train shouldn't cap the sofa at 720p.
+        val old = settings.measuredMbps
+        settings.measuredMbps = if (old <= 0f) mbps.toFloat() else if (mbps > old) (old * 0.4f + mbps.toFloat() * 0.6f) else (old * 0.85f + mbps.toFloat() * 0.15f)
+    }
+
+    override fun tracks(entry: PlayEntry) = targets[entry.key]?.let { settings.tracks(it.title.id) }
+    override fun rememberTracks(entry: PlayEntry, t: PlaybackHooks.Tracks) { targets[entry.key]?.let { settings.saveTracks(it.title.id, t) } }
+
+    override fun about(entry: PlayEntry): PlaybackHooks.About? {
+        val t = targets[entry.key] ?: return null
+        val e = t.episode
+        return if (e != null) PlaybackHooks.About(e.name, "${t.title.name} · ${e.code}", e.overview, e.thumbnail ?: t.title.background, "Season ${e.season}")
+        else PlaybackHooks.About(t.title.name, listOfNotNull(t.title.year, t.detail.runtimeMin?.let { "$it min" }, t.title.rating?.let { "★ $it" }).joinToString("  ·  "), t.title.description, t.title.background)
+    }
 
     override fun subtitle(entry: PlayEntry): String? = targets[entry.key]?.episode?.let { "${it.code} · ${it.name}" }
 

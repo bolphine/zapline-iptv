@@ -188,12 +188,17 @@ private fun TvPlayerPanel(ui: TvPlayerState) {
     data class Opt(val label: String, val on: Boolean, val act: () -> Unit)
     val (title, opts, note) = when (ui.panel) {
         TvPanel.AUDIO -> Triple("Audio", pane.audioTracks().map { t -> Opt(t.label, t.selected) { pane.selectAudio(t) } } +
+            listOf(0 to "Sound as recorded", 1 to "Clearer voices", 2 to "Night: even out loud and quiet").map { (m, l) -> Opt(l, pane.voiceMode == m) { pane.chooseVoiceMode(m) } } +
             listOf(Opt("Audio sync: sound earlier (−50 ms)", false) { AudioSync.set(ctx, AudioSync.delayMs - 50) },
                 Opt("Audio sync: sound later (+50 ms)", false) { AudioSync.set(ctx, AudioSync.delayMs + 50) }) +
             (if (AudioSync.delayMs != 0) listOf(Opt("Audio sync: reset", false) { AudioSync.set(ctx, 0) }) else emptyList()),
             "Sync now ${AudioSync.delayMs} ms on ${AudioSync.routeName} (saved for it). Tunnelled video ignores sync adjustments: turn it off in Settings if you need them.")
         TvPanel.SUBTITLES -> Triple("Subtitles", listOf(Opt("Off", !pane.subtitlesOn) { pane.selectText(null) }) +
-            pane.textTracks().map { t -> Opt(t.label, pane.subtitlesOn && t.selected) { pane.selectText(t) } }, null)
+            pane.textTracks().map { t -> Opt("${t.label} · in the file", pane.extSel < 0 && pane.subtitlesOn && t.selected) { pane.selectText(t) } } +
+            pane.extSubs.mapIndexed { i, x -> Opt(x.label + (if (x.note.isNotEmpty()) " · ${x.note.lowercase()}" else ""), i == pane.extSel) { pane.selectExternal(i) } } +
+            (if (pane.extSel >= 0) listOf(Opt("Earlier (−0.25 s)", false) { pane.subDelayMs -= 250 }, Opt("Later (+0.25 s)", false) { pane.subDelayMs += 250 }) else emptyList()) +
+            listOf(1f to "Normal size", 1.3f to "Large").map { (v, l) -> Opt(l, host.subtitleScale == v) { host.setSubtitleSize(v) } },
+            if (pane.subDelayMs != 0L) "Shifted by ${pane.subDelayMs} ms" else null)
         TvPanel.SOURCE -> {
             val e = pane.entry
             val ex = PlaybackHooks.extras

@@ -230,6 +230,20 @@ data class Segments(val intro: List<LongRange> = emptyList(), val recap: List<Lo
 
     /** When the credits start (for "next episode" timing), or null. */
     fun creditsStart(): Long? = credits.firstOrNull()?.first
+
+    companion object {
+        /** Discs and streaming rips often name their chapters "Opening", "Recap", "End Credits": use those. */
+        fun fromChapters(ch: List<com.zapline.iptv.media.Chapter>, durMs: Long): Segments {
+            fun pick(re: String, ok: (Long, Long) -> Boolean) = ch.filter { Regex("(?i)^\\W*(?:$re)\\W*$").matches(it.title.trim()) }
+                .map { it.startMs..(if (it.endMs > it.startMs) it.endMs else durMs) }.filter { ok(it.first, it.last - it.first) }
+            return Segments(
+                intro = pick("op|opening|intro|introduction|opening (?:credits|titles|theme|song)|main titles?|title (?:sequence|card)|credits opening") { s, len -> s < durMs / 2 && len in 8_000..240_000 },
+                recap = pick("recap|previously(?: on.*)?") { s, len -> s < durMs / 3 && len in 5_000..300_000 },
+                credits = pick("ed|ending|outro|(?:end|closing|ending|final)(?: credits| titles| theme| song)?|credits") { s, len -> s > durMs / 2 && len > 10_000 },
+                preview = pick("(?:next (?:episode|time).*|preview)") { s, _ -> s > durMs / 2 },
+            )
+        }
+    }
 }
 
 /** TheIntroDB first (the bigger database), IntroDB as a fallback. Both are free and need no key to read. */
@@ -274,27 +288,49 @@ class SkipTimes(private val http: OkHttpClient = TorBox.defaultClient) {
     }
 }
 
-data class Subtitle(val url: String, val lang: String, val label: String)
+data class Subtitle(val url: String, val lang: String, val label: String, val release: String = "")
 
 /** Subtitles from Stremio's public OpenSubtitles addon. */
 class Subtitles(private val http: OkHttpClient = TorBox.defaultClient, private val base: String = "https://opensubtitles-v3.strem.io") {
-    suspend fun find(type: String, imdb: String, season: Int?, episode: Int?, langs: Set<String> = setOf("eng")): List<Subtitle> = withContext(Dispatchers.IO) {
+    /** [release]: the file being played; subtitles made for the same release come first, because they're the ones in time with it. */
+    suspend fun find(type: String, imdb: String, season: Int?, episode: Int?, langs: Set<String> = setOf("eng"), release: String? = null): List<Subtitle> = withContext(Dispatchers.IO) {
         val id = if (season != null && episode != null) "$imdb:$season:$episode" else imdb
         val arr = JSONObject(httpGet(http, "$base/subtitles/$type/$id.json")).optJSONArray("subtitles") ?: return@withContext emptyList()
         val all = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val url = o.str("url") ?: return@mapNotNull null
             val lang = o.str("lang") ?: "und"
-            Subtitle(url, lang, langName(lang))
+            Subtitle(url, lang, langName(lang), o.str("subtitleFileName") ?: o.str("movieReleaseName") ?: "")
         }
-        val wanted = all.filter { it.lang in langs }
+        val playing = release?.let { Release.parse(it) }
+        val wanted = all.filter { it.lang in langs }.let { l -> if (playing == null) l else l.sortedByDescending { match(playing, release, it.release) } }
         // A few of each wanted language is plenty; the first ones are the most downloaded.
         wanted.groupBy { it.lang }.flatMap { (_, l) -> l.take(4).mapIndexed { i, s -> if (i == 0) s else s.copy(label = "${s.label} ${i + 1}") } }
     }
 
+    suspend fun load(s: Subtitle): SubtitleText = withContext(Dispatchers.IO) {
+        http.newCall(Request.Builder().url(s.url).header("User-Agent", "ZaplineStream/1.0").build()).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("Those subtitles didn't download (HTTP ${r.code}).")
+            SubtitleText.parse(SubtitleText.decode(r.body!!.bytes()))
+        }
+    }
+
     companion object {
+        /** How likely subtitles for release [sub] are to be in time with the file [name]: same group, then same kind of source. */
+        fun match(playing: Release, name: String, sub: String): Int {
+            if (sub.isBlank()) return 0
+            val r = Release.parse(sub)
+            var n = 0
+            if (playing.group != null && (r.group.equals(playing.group, true) || sub.contains(playing.group!!, true))) n += 6
+            if (playing.source.rank > 0 && r.source == playing.source) n += 4
+            else if (playing.source.label.contains("WEB", true) && r.source.label.contains("WEB", true)) n += 3
+            else if ((playing.source.label.contains("Remux", true) || playing.source.label.contains("Blu", true)) && (r.source.label.contains("Remux", true) || r.source.label.contains("Blu", true))) n += 4
+            if (Regex("(?i)extended|director|uncut|unrated").containsMatchIn(name) != Regex("(?i)extended|director|uncut|unrated").containsMatchIn(sub)) n -= 5
+            return n
+        }
+
         fun langName(code: String) = when (code) {
-            "eng" -> "English"; "spa" -> "Spanish"; "fre", "fra" -> "French"; "ger", "deu" -> "German"; "ita" -> "Italian"; "por", "pob" -> "Portuguese"
+            "eng", "en" -> "English"; "spa" -> "Spanish"; "fre", "fra" -> "French"; "ger", "deu" -> "German"; "ita" -> "Italian"; "por", "pob" -> "Portuguese"
             "dut", "nld" -> "Dutch"; "pol" -> "Polish"; "ara" -> "Arabic"; "tur" -> "Turkish"; "jpn" -> "Japanese"; "kor" -> "Korean"; "chi", "zho" -> "Chinese"
             else -> code
         }

@@ -45,6 +45,12 @@ data class TitleState(
     val ready: Boolean = false,
 )
 
+/** A genre or list being browsed as a grid that keeps loading. */
+data class BrowseState(val type: String, val genre: String?, val list: String = "top", val items: List<Title> = emptyList(), val loading: Boolean = true, val end: Boolean = false, val failed: Boolean = false)
+
+/** An episode that hasn't aired yet, from a series you follow. */
+data class Upcoming(val title: Title, val episode: Episode)
+
 const val FOR_YOU = "Recommended for you"
 
 class StreamViewModel(app: Application) : AndroidViewModel(app) {
@@ -55,7 +61,9 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     private var addonCache: Pair<List<String>, List<StremioAddon>>? = null
     // Tests point these at a local fake TorBox.
     val torbox = TorBox({ settings.torboxKey }, api = System.getProperty("zapline.torbox.api") ?: "https://api.torbox.app/v1/api")
-    val engine = StreamEngine(torbox, ::addons, { settings.rules(device) }, library)
+    val engine = StreamEngine(torbox, ::addons, { settings.rules(device) }, library, hasKey = { settings.torboxKey.isNotBlank() })
+    /** An addon link opened from the browser ("Install" on its page), waiting to be saved. */
+    val incomingAddon = MutableStateFlow<String?>(null)
     val hasSources = MutableStateFlow(settings.addons.isNotEmpty())
     val downloads = Downloads(app, settings)
     val recommender = Recommender(cinemeta, library)
@@ -92,7 +100,13 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------------------------------ account
 
-    fun saveKey(k: String) { settings.torboxKey = k; hasKey.value = k.isNotBlank(); checkAccount() }
+    fun saveKey(k: String) {
+        settings.torboxKey = k; hasKey.value = k.isNotBlank()
+        engine.forgetAll()
+        if (k.isBlank()) { account.value = null; accountError.value = null } else checkAccount()
+        // Sources already listed may have become playable (or not).
+        title.value?.let { if (it.detail != null) loadSources(refresh = true) }
+    }
 
     fun checkAccount() = viewModelScope.launch {
         accountError.value = null
@@ -113,6 +127,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         }
         settings.addons = good
         addonCache = null
+        engine.forgetAll()
         hasSources.value = good.isNotEmpty()
         title.value?.let { if (it.sourcesError != null) loadSources(refresh = true) }
         return problems.takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -176,6 +191,52 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         (if (watch.isNotEmpty()) listOf(Row("Your watchlist", watch)) else emptyList()) + rest
     }) }
 
+    // ------------------------------------------------------------------------------------------ browsing by genre
+
+    val browse = MutableStateFlow<BrowseState?>(null)
+    private var browseJob: Job? = null
+
+    fun openBrowse(type: String, genre: String?, list: String = "top") {
+        browseJob?.cancel()
+        browse.value = BrowseState(type, genre, list)
+        moreBrowse(first = true)
+    }
+
+    fun moreBrowse(first: Boolean = false) {
+        val b = browse.value ?: return
+        if (!first && (b.loading || b.end)) return
+        browse.value = b.copy(loading = true, failed = false)
+        browseJob = viewModelScope.launch {
+            val got = runCatching { cinemeta.catalog(b.type, b.list, b.genre, skip = b.items.size) }
+            val cur = browse.value ?: return@launch
+            val new = got.getOrDefault(emptyList())
+            val merged = (cur.items + new).distinctBy { it.id }
+            browse.value = cur.copy(items = merged, loading = false, failed = got.isFailure, end = got.isSuccess && merged.size == cur.items.size)
+        }
+    }
+
+    /** Next episodes of the series you watch or saved, soonest first. */
+    val upcoming = MutableStateFlow<List<Upcoming>?>(null)
+
+    fun loadUpcoming() = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        val series = (library.history().map { it.title } + library.watchlist()).filter { it.isSeries }.distinctBy { it.id }.take(40)
+        upcoming.value = series.map { t -> async { runCatching { cinemeta.detail("series", t.id) }.getOrNull()?.let { d ->
+            d.episodes.filter { it.season > 0 && it.released > now }.minByOrNull { it.released }?.let { Upcoming(d.title, it) }
+        } } }.awaitAll().filterNotNull().sortedBy { it.episode.released }
+    }
+
+    fun removeFromContinue(id: String) { library.forget(id); refreshUpNext() }
+
+    /** Continue watching, straight into the player. */
+    fun playUpNext(u: UpNext, play: (List<com.zapline.iptv.player.PlayEntry>) -> Unit) = viewModelScope.launch {
+        val d = runCatching { cinemeta.detail(u.title.type, u.title.id) }.getOrNull()
+        if (d == null) { open(u.title.type, u.title.id, u.season, u.episode); return@launch }
+        val ep = if (u.season != null) d.episodes.firstOrNull { it.season == u.season && it.episode == u.episode } else null
+        if (u.season != null && ep == null) { open(u.title.type, u.title.id, u.season, u.episode); return@launch }
+        play(queueFor(d, ep))
+    }
+
     // ------------------------------------------------------------------------------------------ search
 
     /**
@@ -188,6 +249,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         searchJob?.cancel(); suggestJob?.cancel()
         val query = q.trim()
         if (query.isEmpty()) { search.value = SearchState(); return }
+        if (submit) rememberSearch(query)
         search.value = search.value.copy(query = query, loading = true, failed = false, showSuggestions = !submit,
             results = if (search.value.query == query) search.value.results else search.value.results.takeIf { !it.isNullOrEmpty() })
         if (!submit) suggestJob = viewModelScope.launch {
@@ -207,6 +269,8 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
             search.value = search.value.copy(results = merged, loading = false, failed = merged.isEmpty() && anyFailed, done = !anyFailed || merged.isNotEmpty())
         }
     }
+
+    fun rememberSearch(q: String) { if (q.length > 1) settings.recentSearches = listOf(q) + settings.recentSearches.filter { !it.equals(q, true) } }
 
     fun hideSuggestions() { search.value = search.value.copy(showSuggestions = false) }
 
@@ -271,7 +335,6 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSources(refresh: Boolean = false) {
         val st = title.value ?: return
         val d = st.detail ?: return
-        if (settings.torboxKey.isBlank()) { title.value = st.copy(sourcesError = "Add your TorBox API key in Settings to watch."); return }
         if (settings.addons.isEmpty()) { title.value = st.copy(sourcesError = NoSourcesConfigured().message); return }
         val target = Target(d, st.episode)
         title.value = st.copy(sourcesLoading = true, sourcesError = null, ready = false)
@@ -280,7 +343,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
                 val list = engine.sources(target, refresh)
                 if (title.value?.let { it.id == st.id && it.episode == st.episode } != true) return@launch
                 title.value = title.value?.copy(sources = list, sourcesLoading = false,
-                    sourcesError = if (list.usable.isEmpty()) (list.notes.firstOrNull() ?: "No sources found. Try again later, or check Settings (quality limits, language).") else null)
+                    sourcesError = if (list.usable.isEmpty()) (list.problem() ?: "No sources found yet. New releases can take a while to appear.") else null)
                 if (settings.prepareAhead && list.usable.isNotEmpty()) {
                     val ok = engine.prepare(target) != null
                     if (title.value?.let { it.id == st.id && it.episode == st.episode } == true) title.value = title.value?.copy(ready = ok)

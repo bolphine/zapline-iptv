@@ -6,7 +6,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
-class NoSourcesConfigured : IllegalStateException("Add a source in Settings: paste a Stremio addon link set up with your TorBox key (Torrentio, Comet, MediaFusion, AIOStreams…).")
+class NoSourcesConfigured : IllegalStateException("Add a source in Settings: paste the link of a Stremio addon set up with your debrid service (MediaFusion, Torrentio, Comet, AIOStreams…).")
 
 /** The sources found for one film or episode, ranked. */
 data class SourceList(
@@ -17,6 +17,14 @@ data class SourceList(
 ) {
     val usable: List<Source> get() = ranked.filter { it.reason == null }.map { it.source }
     val best: Source? get() = usable.firstOrNull()
+
+    /** Why there's nothing to play, in words, when something was found but none of it can be used. */
+    fun problem(): String? = when {
+        usable.isNotEmpty() -> null
+        ranked.any { it.reason == Picker.NEEDS_KEY } -> "Your addon only sent plain torrents. Set it up with your debrid service on the addon's own page and paste its new link, or add a TorBox key in Settings."
+        ranked.isNotEmpty() -> "Found ${ranked.size} sources, but none fit your settings (quality limits, language, instant only)."
+        else -> notes.firstOrNull()
+    }
 }
 
 /** What to play: a film, or one episode. */
@@ -38,6 +46,8 @@ class StreamEngine(
     private val addons: () -> List<StremioAddon>,
     private val rules: () -> PickRules,
     private val library: Library?,
+    /** Whether a TorBox key is set. Without one the addons' own links still play; plain torrents can't. */
+    private val hasKey: () -> Boolean = { true },
 ) {
     private val found = ConcurrentHashMap<String, SourceList>()
     private val links = ConcurrentHashMap<String, Pair<Playable, Long>>()
@@ -70,9 +80,9 @@ class StreamEngine(
         }
         // Torrents from addons don't say whether TorBox has them: ask.
         val unknown = all.filter { it.kind == Source.Kind.TORRENT && it.cached == null && it.hash != null }.map { it.hash!! }
-        val cached = if (unknown.isEmpty()) emptySet() else try { torbox.cachedHashes(unknown) } catch (_: Exception) { emptySet() }
-        val marked = all.map { s -> if (s.cached == null && s.hash != null && unknown.isNotEmpty()) s.copy(cached = s.hash.lowercase() in cached) else s }
-        val r = rules()
+        val cached = if (unknown.isEmpty() || !hasKey()) emptySet() else try { torbox.cachedHashes(unknown) } catch (_: Exception) { emptySet() }
+        val marked = all.map { s -> if (s.cached == null && s.hash != null && unknown.isNotEmpty() && hasKey()) s.copy(cached = s.hash.lowercase() in cached) else s }
+        val r = rules().copy(canFetch = hasKey())
         val ranked = Picker.rank(marked, r, t.season, t.ep, t.detail.runtimeMin).let { list ->
             val lib = library
             if (lib == null || !t.title.isSeries) list
@@ -80,6 +90,9 @@ class StreamEngine(
         }
         return SourceList(ranked, notes).also { found[t.key] = it }
     }
+
+    /** Settings changed (addons, key, limits): search again next time. */
+    fun forgetAll() { found.clear() }
 
     /** Sources already found for [t], without searching. */
     fun peek(t: Target): SourceList? = found[t.key]

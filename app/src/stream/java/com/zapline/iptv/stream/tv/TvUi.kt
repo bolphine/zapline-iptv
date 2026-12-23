@@ -186,12 +186,11 @@ private fun TvPoster(t: Title, width: Dp = 116.dp, fr: FocusRequester? = null, o
 
 @Composable
 fun TvRoot(vm: StreamViewModel, nav: TvNav, state: TvState) {
-    val hasKey by vm.hasKey.collectAsState()
     val hasSources by vm.hasSources.collectAsState()
     var skipped by rememberSaveable { mutableStateOf(false) }
     val title by vm.title.collectAsState()
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        if ((!hasKey || !hasSources) && !skipped) { TvSetup(vm) { skipped = true }; return@Box }
+        if (!hasSources && !skipped) { TvSetup(vm) { skipped = true }; return@Box }
         Row(Modifier.fillMaxSize()) {
             TvRail(state.tab) { state.tab = it }
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -515,7 +514,7 @@ private fun TvLibrary(vm: StreamViewModel) {
 private fun TvSetup(vm: StreamViewModel, onSkip: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(56.dp)) {
         Text("Zapline Stream", style = MaterialTheme.typography.displaySmall, color = Palette.Tally, fontWeight = FontWeight.Bold)
-        Text("Set up with your phone: scan the code, paste your TorBox key and your MediaFusion link, and press Send.",
+        Text("Set up with your phone: scan the code, paste your addon link (MediaFusion, Torrentio, Comet…), and press Send.",
             Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Muted)
         PhoneSetupPanel(vm)
         Spacer(Modifier.weight(1f))

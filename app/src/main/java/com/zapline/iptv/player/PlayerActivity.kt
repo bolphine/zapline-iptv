@@ -144,6 +144,12 @@ class PlayerHost(val prefs: Prefs, val main: Pane, private val newPane: (Int) ->
     var dragHint by mutableStateOf<String?>(null)
     /** Held down: playing at double speed. */
     var fastForward by mutableStateOf(false)
+    /** 0 = shadow, 1 = dark box, 2 = yellow. */
+    var subtitleStyle by mutableIntStateOf(prefs.p.getInt("subtitleStyle", 0)); private set
+    fun chooseSubtitleStyle(s: Int) { subtitleStyle = s; prefs.p.edit().putInt("subtitleStyle", s).apply() }
+    /** Distance from the bottom of the picture, as a fraction of its height. */
+    var subtitleLift by mutableFloatStateOf(prefs.p.getFloat("subtitleLift", 0.05f)); private set
+    fun chooseSubtitleLift(f: Float) { subtitleLift = f; prefs.p.edit().putFloat("subtitleLift", f).apply() }
     fun setSubtitleSize(s: Float) { subtitleScale = s; prefs.subtitleScale = s }
 
     /** The current programme on a pane, if the guide knows it. */

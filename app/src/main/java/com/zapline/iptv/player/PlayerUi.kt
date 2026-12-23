@@ -205,6 +205,8 @@ fun VideoSurface(
     onView: ((PlayerView) -> Unit)? = null,
     /** Fill the space around the picture with its own blurred colours. */
     ambient: Boolean = false,
+    /** Downloaded subtitles go under the picture when there's room there (upright view). */
+    subtitlesBelow: Boolean = false,
 ) {
     val mode = resizeOverride ?: host.resizeMode
     val forced = forcedRatio(mode)
@@ -242,6 +244,8 @@ fun VideoSurface(
             },
             modifier = (if (forced != null) Modifier.aspectRatio(forced) else Modifier.fillMaxSize()).then(videoModifier),
         )
+        SubtitleOverlay(pane, host, subtitlesBelow)
+        LighterCard(pane, Modifier.align(Alignment.BottomCenter).padding(bottom = 60.dp))
         if (pane.buffering && pane.error == null) {
             CircularProgressIndicator(Modifier.size(44.dp), color = Palette.Tally, strokeWidth = 3.dp, trackColor = Color(0x33FFFFFF))
         }
@@ -853,8 +857,9 @@ private fun CastingOverlay(host: PlayerHost, actions: PlayerActions) {
 private fun CenterControls(pane: Pane, large: Boolean = true, onTouch: () -> Unit) {
     val view = androidx.compose.ui.platform.LocalView.current
     val big = if (large) 72.dp else 56.dp
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (large) 36.dp else 20.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (large && pane.chapters.size > 1) 16.dp else if (large) 36.dp else 20.dp)) {
         if (pane.isVod) {
+            if (large && pane.chapters.size > 1) RoundButton(Icons.Default.SkipPrevious, "Previous chapter", big * 0.55f) { pane.stepChapter(-1); onTouch() }
             RoundButton(Icons.Default.Replay10, "Back 10 seconds", big * 0.7f) { pane.player?.seekBack(); onTouch() }
         } else if (pane.items.size > 1) {
             RoundButton(Icons.Default.SkipPrevious, "Previous channel", big * 0.7f) { Haptics.tick(view); pane.step(-1); onTouch() }
@@ -864,6 +869,7 @@ private fun CenterControls(pane: Pane, large: Boolean = true, onTouch: () -> Uni
         }
         if (pane.isVod) {
             RoundButton(Icons.Default.Forward10, "Forward 10 seconds", big * 0.7f) { pane.player?.seekForward(); onTouch() }
+            if (large && pane.chapters.size > 1) RoundButton(Icons.Default.SkipNext, "Next chapter", big * 0.55f) { pane.stepChapter(1); onTouch() }
         } else if (pane.items.size > 1) {
             RoundButton(Icons.Default.SkipNext, "Next channel", big * 0.7f) { Haptics.tick(view); pane.step(1); onTouch() }
         }
@@ -903,19 +909,7 @@ private fun RoundButton(icon: ImageVector, label: String, size: Dp, accent: Bool
 private fun BottomBar(host: PlayerHost, actions: PlayerActions, pane: Pane, cur: Programme?, now: Long, showModes: Boolean, onTouch: () -> Unit) {
     Column {
         if (pane.isVod) {
-            val (pos, dur) = rememberPosition(pane, host.controls)
-            var dragging by remember { mutableStateOf<Float?>(null) }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
-                Text(Pane.formatTime(dragging?.let { (it * dur).toLong() } ?: pos), color = OnVideo, style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = dragging ?: if (dur > 0) pos.toFloat() / dur else 0f,
-                    onValueChange = { dragging = it; onTouch() },
-                    onValueChangeFinished = { dragging?.let { pane.player?.seekTo((it * dur).toLong()) }; dragging = null },
-                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                    colors = SliderDefaults.colors(thumbColor = Palette.Tally, activeTrackColor = Palette.Tally, inactiveTrackColor = Color(0x55FFFFFF)),
-                )
-                Text(if (dur > 0) Pane.formatTime(dur) else "--:--", color = OnVideo, style = MaterialTheme.typography.labelMedium)
-            }
+            Timeline(pane, host.controls, onTouch, Modifier.padding(horizontal = 10.dp))
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                 LiveBadge()
@@ -1051,6 +1045,7 @@ private fun PortraitPlayer(host: PlayerHost, actions: PlayerActions) {
         }
 
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (pane.isVod && pane.hooked) { vodDetails(host, actions, pane); return@LazyColumn }
             item(key = "info") {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1251,7 +1246,7 @@ private fun VerticalVodView(host: PlayerHost, actions: PlayerActions) {
 
         VideoSurface(
             pane, host, Modifier.fillMaxSize(), resizeOverride = 0, texture = true, ambient = host.ambient,
-            onView = { view = it },
+            onView = { view = it }, subtitlesBelow = host.zoom < 1.2f,
             videoModifier = Modifier.graphicsLayer {
                 scaleX = host.zoom; scaleY = host.zoom
                 translationX = host.pan.x; translationY = host.pan.y
@@ -1516,18 +1511,21 @@ private fun SettingsPanel(host: PlayerHost, actions: PlayerActions) {
     PanelTitle("Player settings") { host.panel = Panel.NONE }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         SettingBlock("Subtitles") {
-            val tracks = pane.textTracks()
-            OptionRow("Off", !pane.subtitlesOn) { pane.selectText(null) }
-            if (tracks.isEmpty()) Hint("This stream doesn't carry subtitles or captions.")
-            tracks.forEach { t -> OptionRow(t.label, pane.subtitlesOn && t.selected) { pane.selectText(t) } }
-            Chips(listOf(0.8f to "Small", 1f to "Normal", 1.3f to "Large", 1.6f to "Huge"), host.subtitleScale) { host.setSubtitleSize(it) }
+            SubtitleChoices(host, pane, option = { l, on, f -> OptionRow(l, on, f) }, hint = { Hint(it) })
         }
         val audio = pane.audioTracks()
         SettingBlock("Audio") {
             if (audio.size <= 1) Hint(audio.firstOrNull()?.let { "${it.label}. This stream has one audio track." } ?: "Waiting for the stream…")
             else audio.forEach { t -> OptionRow(t.label, t.selected) { pane.selectAudio(t) } }
         }
+        if (android.os.Build.VERSION.SDK_INT >= 28) SettingBlock("Sound") {
+            Chips(listOf(0 to "As recorded", 1 to "Clearer voices", 2 to "Night"), pane.voiceMode) { pane.chooseVoiceMode(it) }
+            Hint(when (pane.voiceMode) { 1 -> "Lifts speech above music and effects."; 2 -> "Quiet speech up, bangs down, so nobody wakes."; else -> "Lift speech, or even out loud and quiet parts." })
+        }
         AudioSyncBlock()
+        if (pane.chapters.size > 1) SettingBlock("Chapters") {
+            pane.chapters.forEach { c -> OptionRow("${Pane.formatTime(c.startMs)}   ${c.title}", pane.chapterAt(pane.player?.currentPosition ?: 0) == c) { pane.player?.seekTo(c.startMs); host.panel = Panel.NONE } }
+        }
         if (pane.hooked) pane.entry?.let { e ->
             SettingBlock("Source") {
                 val ex = com.zapline.iptv.player.PlaybackHooks.extras

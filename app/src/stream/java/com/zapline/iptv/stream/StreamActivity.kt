@@ -32,6 +32,7 @@ class StreamActivity : ComponentActivity() {
         Palette.setAccent(androidx.compose.ui.graphics.Color(vm.settings.accent))
         // The shared player reads its colour from the IPTV settings: keep it in step.
         com.zapline.iptv.data.Prefs(this).accent = vm.settings.accent
+        takeAddon(intent)
         setContent {
             ZaplineTheme {
                 StreamRoot(vm, object : StreamNav {
@@ -42,6 +43,20 @@ class StreamActivity : ComponentActivity() {
                     override fun openUrl(url: String) { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} }
                 })
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); takeAddon(intent) }
+
+    /** "Install" on an addon's page opens stremio://…/manifest.json: add it straight away. */
+    private fun takeAddon(i: Intent?) {
+        val link = i?.dataString?.takeIf { it.startsWith("stremio://") && it.contains("manifest.json") } ?: return
+        i.data = null
+        val url = link.replaceFirst("stremio://", "https://")
+        lifecycleScope.launch {
+            val problem = vm.saveAddons((vm.settings.addons + url).distinct().joinToString("\n"))
+            android.widget.Toast.makeText(this@StreamActivity, problem ?: "Addon added", android.widget.Toast.LENGTH_LONG).show()
+            if (problem != null) vm.incomingAddon.value = url
         }
     }
 
