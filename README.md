@@ -90,6 +90,7 @@ A second Android app built from the same code (`stream` flavour): films and seri
 - One Play button: the best instant source for this phone (resolution, HDR/Dolby Vision support, audio, language, file size against your connection), falling back to the next one automatically. All sources are listed in plain words.
 - Catalogue from Cinemeta, skip intro/recap/credits from TheIntroDB and IntroDB, subtitles from OpenSubtitles.
 - Shares Zapline's player: FFmpeg audio decoding (DTS, TrueHD, AC-3), audio sync saved per output device, casting, swipe-through feed, up-next.
+- Play on TV: sends only the film to a TV on the same Wi-Fi, using the TV's own player (DLNA: LG, Samsung, Sony and others, no app needed on the TV) or Google Cast. The phone becomes the remote control and can be locked. It resumes at the saved place, picks a version the TV can play, sends subtitles, and carries on with the next episode.
 - Downloads for offline viewing.
 
 Build with `./gradlew assembleStreamRelease` (Zapline IPTV is `assembleIptvRelease`).

@@ -29,6 +29,10 @@ class SubtitleText(val cues: List<Cue>) {
         if (t.isBlank()) null else c.copy(text = t)
     })
 
+    /** As an .srt file, for players that aren't this app. */
+    fun srt(): String = buildString { fun t(ms: Long) = "%02d:%02d:%02d,%03d".format(java.util.Locale.ROOT, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+        cues.forEachIndexed { i, c -> append(i + 1).append("\r\n").append(t(c.startMs)).append(" --> ").append(t(c.endMs)).append("\r\n").append(if (c.italic) "<i>${c.text}</i>" else c.text).append("\r\n\r\n") } }
+
     companion object {
         private val time = Regex("(?:(\\d{1,3}):)?(\\d{1,2}):(\\d{2})[.,](\\d{1,3})\\s*-->\\s*(?:(\\d{1,3}):)?(\\d{1,2}):(\\d{2})[.,](\\d{1,3})")
 

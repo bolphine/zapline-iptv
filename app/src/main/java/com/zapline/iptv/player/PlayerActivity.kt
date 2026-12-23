@@ -71,14 +71,29 @@ class PlayerHost(val prefs: Prefs, val main: Pane, private val newPane: (Int) ->
         surf = false
         val pos = if (main.isVod) main.player?.currentPosition ?: 0L else 0L
         if (main.isVod && pos > 5_000) main.channel?.let { prefs.saveResume(it.url, pos, main.player?.duration ?: 0L) }
-        main.castSink = { e, ch, at -> c.load(ch, e.name, !e.key.startsWith("vod|"), at) }
         main.stopLocal()
+        sendToTv()
         main.play(main.index, recordRecent = false)
     }
 
+    /** From here on, whatever is played goes to the TV that's connected. */
+    fun sendToTv() {
+        val c = caster ?: return
+        main.castSink = { e, ch, at, res ->
+            onGoogle = e to ch
+            if (c.onTv) TvLink.load(TvLink.Order(e, main.variantIndex, ch, at, res))
+            else c.load(ch, e.name, !e.key.startsWith("vod|"), at, force = main.isVod)
+        }
+        main.castHolds = { k -> if (c.onTv) TvLink.variant.takeIf { TvLink.holds(k) } else main.variantIndex.takeIf { main.isVod && onGoogle?.first?.key == k && c.state in setOf(Caster.State.PLAYING, Caster.State.PAUSED, Caster.State.BUFFERING) } }
+        main.castFailed = { m -> if (c.onTv) TvLink.failed(m) else c.failed(m) }
+        c.onPlace = { p, d -> onGoogle?.let { (e, ch) -> TvLink.place(c.app, e, ch, p, d) } }
+        c.onFinished = { val b = main.items.getOrNull(main.index + 1); if (b != null && main.entry?.let { TvLink.follows(it, b) } == true) main.step(1) }
+    }
+    private var onGoogle: Pair<PlayEntry, com.zapline.iptv.model.Channel>? = null
+
     fun endCasting() {
         if (main.castSink == null) return
-        main.castSink = null
+        main.castSink = null; main.castHolds = null; main.castFailed = null; onGoogle = null
         if (main.player != null) main.play(main.index, recordRecent = false)
     }
 
@@ -86,6 +101,8 @@ class PlayerHost(val prefs: Prefs, val main: Pane, private val newPane: (Int) ->
         val c = caster ?: return
         val ch = main.channel ?: return
         val e = main.entry ?: return
+        // The link may be what's wrong: start from getting one.
+        if (c.onTv || main.hooked || main.isVod) { main.playVariant(main.variantIndex); return }
         c.load(ch, e.name, !main.isVod, 0, force = true)
     }
 
@@ -189,6 +206,10 @@ interface PlayerActions {
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity(), PlayerActions {
+    companion object {
+        /** Opened to control what's on the TV. */
+        const val EXTRA_TV = "tv"
+    }
 
     private lateinit var prefs: Prefs
     private lateinit var host: PlayerHost
@@ -200,6 +221,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        backToTv = (intent.getBooleanExtra(EXTRA_TV, false) || savedInstanceState != null) && TvLink.restoreQueue()
         if (PlayQueue.items.isEmpty()) { finish(); return }
         prefs = Prefs(this)
         com.zapline.iptv.ui.Palette.setAccent(androidx.compose.ui.graphics.Color(prefs.accent))
@@ -215,14 +237,35 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         hideSystemBars()
         prefs.p.getFloat("playerBrightness", -1f).takeIf { it > 0 }?.let { b -> window.attributes = window.attributes.apply { screenBrightness = b } }
 
-        host.caster = Caster(this) { connected -> if (connected) host.beginCasting() else host.endCasting() }.takeIf { it.available }
+        host.caster = Caster(this) { connected -> if (connected) host.beginCasting() else host.endCasting() }.also { it.film = PlayQueue.items.getOrNull(PlayQueue.index)?.key?.startsWith("vod|") == true }.takeIf { it.available }
+        // Something may still be on the TV from before this screen was opened.
+        if (TvLink.session != null) { if (host.caster?.film == true) host.sendToTv() else TvLink.disconnect() }
+        TvLink.follower = follower
         applyOrientation(host.orientation)
         if (PlayQueue.feed) { host.surf = true; host.feed = true; host.controls = false; PlayQueue.feed = false }
-        setContent { ZaplineTheme { PlayerRoot(host, this) } }
+        setContent {
+            // The picture is on the TV: no need to keep the phone's screen lit.
+            androidx.compose.runtime.LaunchedEffect(host.casting) { if (host.casting) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            ZaplineTheme { PlayerRoot(host, this) }
+        }
+    }
+
+    /** Coming back to the remote control for what's on the TV, rather than to play something. */
+    private var backToTv = false
+    private val follower: (String, Int) -> Unit = { key, v -> if (::host.isInitialized) host.main.follow(key, v) }
+
+    /** The phone's volume buttons work the TV while the film is on it. */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        val c = if (::host.isInitialized) host.caster else null
+        if (c?.connected == true && (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) { c.setVolumeStep(keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP); return true }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // From the "Playing on your TV" notification: nothing new to play.
+        if (intent.getBooleanExtra(EXTRA_TV, false) && ::host.isInitialized && TvLink.restoreQueue()) { backToTv = true; host.closeSecond(); host.surf = false; host.feed = false; host.sendToTv(); TvLink.key?.let { host.main.follow(it, TvLink.variant) }; return }
+        backToTv = false; pendingStart = null
         // Opened again (e.g. while in picture-in-picture): play the newly chosen channel.
         if (!::host.isInitialized) return
         host.closeSecond()
@@ -238,12 +281,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     override fun onStart() {
         super.onStart()
         if (!::host.isInitialized || PlayQueue.items.isEmpty()) return
+        host.caster?.film = PlayQueue.items.getOrNull(pendingStart ?: host.main.index)?.key?.startsWith("vod|") == true
+        host.caster?.sync()
+        val onTv = TvLink.key.takeIf { backToTv && TvLink.session != null }
+        // The TV may have gone on to another episode, or been turned off: show that, and don't start anything.
+        if (onTv != null) { host.main.create(); host.main.follow(onTv, TvLink.variant) }
         // Films and episodes were only paused while away: carry straight on. Otherwise (live, or away a long time) reopen.
-        if (!host.main.unpark()) {
+        else if (!host.main.unpark()) {
             host.main.create()
             host.main.play(pendingStart ?: host.main.index)
         }
-        pendingStart = null
+        pendingStart = null; backToTv = false
         host.second?.let { it.create(); it.play(it.index, recordRecent = false) }
         host.setAudio(host.audioSlot)
         host.caster?.start()
@@ -253,6 +301,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     override fun onStop() {
         super.onStop()
         if (!::host.isInitialized) return
+        backToTv = TvLink.session != null && TvLink.key != null && TvLink.key == host.main.entry?.key
         host.caster?.stop()
         com.zapline.iptv.data.Health.watching = false
         pendingStart = host.main.index
@@ -264,6 +313,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (TvLink.follower === follower) TvLink.follower = null
         if (::host.isInitialized) host.main.release()
         sleepJob?.cancel(); matchJob?.cancel(); rotationJob?.cancel()
     }

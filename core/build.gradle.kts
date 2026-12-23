@@ -8,6 +8,10 @@ plugins {
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
+// A stand-in TV, used by the app's tests as well.
+sourceSets { test { java.srcDir("src/testShared/java") } }
+kotlin.sourceSets["test"].kotlin.srcDir("src/testShared/java")
+
 dependencies {
     api("com.squareup.okhttp3:okhttp:4.12.0")
     api("com.google.code.gson:gson:2.11.0")

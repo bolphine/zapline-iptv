@@ -46,6 +46,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
@@ -160,6 +162,26 @@ fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
                 TitleScreen(vm, st, nav, onPerson = { name -> vm.title.value = null; vm.browse.value = null; tab = Tab.SEARCH; vm.search(name, submit = true) })
             }
         }
+        OnTvBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (title == null && browse == null) 82.dp else 14.dp))
+    }
+}
+
+/** What's playing on the TV, from anywhere in the app; tap for the remote control. */
+@Composable
+private fun OnTvBar(modifier: Modifier) {
+    val s = com.zapline.iptv.player.TvLink.session ?: return; if (com.zapline.iptv.player.TvLink.key == null) return
+    val x = com.zapline.iptv.player.TvLink.status; val ctx = androidx.compose.ui.platform.LocalContext.current
+    val playing = x.state == com.zapline.iptv.cast.TvSession.State.PLAYING || x.state == com.zapline.iptv.cast.TvSession.State.LOADING
+    Row(modifier.padding(horizontal = 14.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Palette.Dusk).border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp))
+        .clickable { ctx.startActivity(android.content.Intent(ctx, com.zapline.iptv.player.PlayerActivity::class.java).putExtra(com.zapline.iptv.player.PlayerActivity.EXTRA_TV, true)) }.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.CastConnected, null, Modifier.size(22.dp), tint = Palette.Tally)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(x.title ?: "", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(when (x.state) { com.zapline.iptv.cast.TvSession.State.LOADING -> "Starting on "; com.zapline.iptv.cast.TvSession.State.PLAYING -> "Playing on "; com.zapline.iptv.cast.TvSession.State.PAUSED -> "Paused on "; com.zapline.iptv.cast.TvSession.State.ERROR, com.zapline.iptv.cast.TvSession.State.LOST -> "Problem on "; else -> "Stopped on " } + s.tv.name,
+                style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        androidx.compose.material3.IconButton({ com.zapline.iptv.player.TvLink.toggle() }) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause on TV" else "Play on TV") }
+        androidx.compose.material3.IconButton({ com.zapline.iptv.player.TvLink.disconnect() }) { Icon(Icons.Default.Close, "Stop playing on TV", tint = Palette.Muted) }
     }
 }
 

@@ -281,9 +281,16 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     // ---------------------------------------------------------------- lifecycle
 
     /** While casting, "playing" a channel sends it to the TV instead of starting the phone's player. */
-    var castSink: ((PlayEntry, Channel, Long) -> Unit)? = null
+    var castSink: ((PlayEntry, Channel, Long, PlaybackHooks.Resolved?) -> Unit)? = null
+    /** Which version of an entry the TV is already playing, or null: then there's nothing to send. */
+    var castHolds: ((String) -> Int?)? = null
+    var castFailed: ((String) -> Unit)? = null
+    /** The entry whose TV version has been looked for; after that, the version asked for is the one sent. */
+    private var tvPicked: String? = null
 
-    /** Stops the phone's own stream (frees the provider connection) without forgetting where we are. */
+    /** The TV moved on by itself: show that here, without sending anything. */
+    fun follow(key: String, version: Int) { val i = items.indexOfFirst { it.key == key }; if (i >= 0) { index = i; variantIndex = version; resolved = null; status = null; error = null; resolveJob?.cancel(); fetchingLink = false; buffering = false } }
+
     fun stopLocal() {
         saveProgress()
         player?.stop()
@@ -387,7 +394,9 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         status = null
         reconnects = 0
         val e = entry ?: return
+        if (castSink != null) castHolds?.invoke(e.key)?.let { variantIndex = it.coerceIn(0, e.variants.size - 1); return }
         if (recordRecent && !isVod) try { prefs.addRecent(e.key) } catch (_: Exception) {}
+        tvPicked = null
         playVariant(startingVariant(e))
     }
 
@@ -484,7 +493,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         if (n > 1) { status = null; saveProgress(); playVariant((variantIndex + 1) % n) }
     }
 
-    private fun playVariant(v: Int) {
+    internal fun playVariant(v: Int) {
         val e = entry ?: return
         authStage = 0; uaIndex = 0; currentUa = null
         variantIndex = v.coerceIn(0, e.variants.size - 1)
@@ -578,7 +587,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         currentUa = ua
         val ch = if (fixed != original.url || ua != original.userAgent) original.copy(url = fixed, userAgent = ua) else original
         val resumeAt = if (isVod) try { prefs.resumePosition(original.url) } catch (_: Exception) { 0L } else 0L
-        castSink?.let { sink -> entry?.let { sink(it, ch, resumeAt) }; return }
+        castSink?.let { sink -> entry?.let { sink(it, ch, resumeAt, null) }; return }
         val p = player ?: return
         if (resumeAt > 0) {
             p.setMediaSource(buildSource(ctx, ch, useHls), resumeAt)
@@ -608,13 +617,15 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         player?.stop()
         resolveJob = scope.launch {
             try {
+                // The best version for a phone isn't always one a TV's player knows (its sound, above all).
+                if (castSink != null && variantIndex == 0 && tvPicked != e.key) { tvPicked = e.key; status = "Finding a version for the TV…"; val v = PlaybackHooks.extras?.forTv(e); if (same() && v != null && v != 0 && v in e.variants.indices) { playVariant(v); return@launch } }
                 val res = withContext(Dispatchers.IO) { r.resolve(e, original) { msg -> handler.post { if (same()) status = msg } } }
                 if (!same()) return@launch
                 resolved = res
                 fetchingLink = false
                 status = null
                 val ch = res.channel
-                castSink?.let { sink -> sink(e, ch, res.resumeMs); return@launch }
+                castSink?.let { sink -> buffering = false; sink(e, ch, res.resumeMs, res); return@launch }
                 val p = player ?: return@launch
                 useHls = looksLikeHls(ch.url)
                 val src = buildSource(ctx, ch, useHls, counter)
@@ -635,7 +646,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 if (variantIndex + 1 < n) {
                     status = "$msg Trying the next one…"
                     playVariant(variantIndex + 1)
-                } else { status = null; error = msg + if (n > 1) "\nTried all $n versions." else "" }
+                } else { status = null; castFailed?.invoke(msg); error = msg + if (n > 1) "\nTried all $n versions." else "" }
             }
         }
     }

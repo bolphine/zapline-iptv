@@ -12,8 +12,8 @@ val keyProps = Properties().apply {
 // Versions of the two apps (the release workflows read these lines).
 val iptvVersion = "2.3"
 val iptvVersionCode = 20
-val streamVersion = "2.0"
-val streamVersionCode = 8
+val streamVersion = "2.1"
+val streamVersionCode = 9
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 
@@ -30,6 +30,8 @@ android {
     // Two apps from one codebase: Zapline IPTV (playlists, live TV) and Zapline Stream (films and series through
     // TorBox). They share the player, casting and design; each has its own home screens.
     flavorDimensions += "product"
+    // The stand-in TV.
+    sourceSets { getByName("test") { java.srcDir("../core/src/testShared/java"); kotlin.srcDir("../core/src/testShared/java") } }
     productFlavors {
         create("iptv") {
             dimension = "product"

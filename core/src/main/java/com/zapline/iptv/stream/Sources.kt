@@ -160,6 +160,21 @@ object Picker {
         }
     }.maxWithOrNull(compareBy<Source>({ if (it.release.height == playing.release.height) 1 else 0 }, { it.release.height }, { it.sizeBytes }))
 
+    /** What a TV's own player is likely to trip over: 0 nothing, 1 perhaps the sound, 2 no sound or wrong colours. */
+    fun tvTrouble(s: Source): Int {
+        val r = s.release; val t = s.title
+        val dolby = Regex("(?i)\\b(ddp|dd\\+|e-?ac-?3|ac-?3|dd ?[257]|ddpa?)").containsMatchIn(t.replace('.', ' ')) || r.audio == Release.Audio.DDP || r.audio == Release.Audio.DD
+        val lossless = Regex("(?i)true-?hd").containsMatchIn(t) || r.audio == Release.Audio.TRUEHD || r.audio == Release.Audio.ATMOS && !dolby && r.source in setOf(Release.SourceKind.REMUX, Release.SourceKind.BLURAY)
+        val dvOnly = r.dolbyVision && !r.hdr10Plus && !Regex("(?i)hdr").containsMatchIn(t)
+        return when { lossless && !dolby || dvOnly -> 2; r.audio in setOf(Release.Audio.DTS, Release.Audio.DTSHDMA, Release.Audio.DTSX, Release.Audio.FLAC, Release.Audio.OPUS) && !dolby -> 1; else -> 0 }
+    }
+    /** The version to send to a TV: the best one whose picture and sound its player is sure to know. [usable] is best first. */
+    fun forTv(usable: List<Source>): Source? = usable.filter { it.instant }.ifEmpty { usable }.minByOrNull { tvTrouble(it) }
+
+    /** What to try when a TV wouldn't play the ones in [tried]: something plainer each time (H.264, up to 1080p, Dolby or AAC sound). */
+    fun plainerForTv(usable: List<Source>, tried: Set<String>): Source? = usable.filter { it.key !in tried && (it.instant || usable.none { u -> u.instant }) }.minWithOrNull(
+        compareBy({ tvTrouble(it) }, { if (it.release.codec == "AVC") 0 else if (it.release.codec == null) 1 else 2 }, { if (it.release.height in 1..1080) 0 else 1 }, { -it.release.height }))
+
     /** Usable sources, best first. */
     fun usable(sources: List<Source>, r: PickRules, season: Int? = null, episode: Int? = null, runtimeMin: Int? = null): List<Source> =
         rank(sources, r, season, episode, runtimeMin).filter { it.reason == null }.map { it.source }

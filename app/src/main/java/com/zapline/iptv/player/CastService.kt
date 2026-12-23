@@ -37,14 +37,22 @@ class CastService : Service() {
 
         /** Starts the service, or updates its notification if it's already running. */
         fun show(ctx: Context, device: String, title: String?) {
+            // Already running: tell it directly, since Android refuses new starts while the app is in the background (the next episode).
+            running?.let { it.device = device; it.title = title ?: it.title; it.refresh(); return }
             val i = Intent(ctx, CastService::class.java).putExtra(EXTRA_DEVICE, device).putExtra(EXTRA_TITLE, title)
             try { ContextCompat.startForegroundService(ctx, i) } catch (_: Exception) {
                 // Android refuses to start foreground services from the background; it'll start next time the app is open.
             }
         }
 
-        fun stop(ctx: Context) { try { ctx.stopService(Intent(ctx, CastService::class.java)) } catch (_: Exception) {} }
+        @Volatile private var running: CastService? = null
+
+        fun stop(ctx: Context) {
+            running = null
+            try { ctx.stopService(Intent(ctx, CastService::class.java)) } catch (_: Exception) {} }
     }
+
+    private fun refresh() { try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ID, notification()) } catch (_: Exception) {} }
 
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
@@ -52,9 +60,9 @@ class CastService : Service() {
     private var title: String? = null
 
     private val sessions = object : SessionManagerListener<CastSession> {
-        override fun onSessionEnded(s: CastSession, error: Int) = stopSelf()
-        override fun onSessionStartFailed(s: CastSession, error: Int) = stopSelf()
-        override fun onSessionResumeFailed(s: CastSession, error: Int) = stopSelf()
+        override fun onSessionEnded(s: CastSession, error: Int) { if (TvLink.session == null) stopSelf() }
+        override fun onSessionStartFailed(s: CastSession, error: Int) { if (TvLink.session == null) stopSelf() }
+        override fun onSessionResumeFailed(s: CastSession, error: Int) { if (TvLink.session == null) stopSelf() }
         override fun onSessionStarting(s: CastSession) {}
         override fun onSessionStarted(s: CastSession, id: String) {}
         override fun onSessionEnding(s: CastSession) {}
@@ -73,8 +81,9 @@ class CastService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_TOGGLE -> try { cast()?.sessionManager?.currentCastSession?.remoteMediaClient?.togglePlayback() } catch (_: Throwable) {}
+            ACTION_TOGGLE -> if (TvLink.session != null) TvLink.toggle() else try { cast()?.sessionManager?.currentCastSession?.remoteMediaClient?.togglePlayback() } catch (_: Throwable) {}
             ACTION_STOP -> {
+                TvLink.disconnect()
                 try { cast()?.sessionManager?.endCurrentSession(true) } catch (_: Throwable) {}
                 stopSelf()
                 return START_NOT_STICKY
@@ -86,7 +95,7 @@ class CastService : Service() {
         }
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
         try { ServiceCompat.startForeground(this, ID, notification(), type) } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }
-        holdLocks()
+        holdLocks(); running = this
         return START_NOT_STICKY
     }
 
@@ -96,7 +105,8 @@ class CastService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Zapline:casting").apply { setReferenceCounted(false); acquire(6 * 3_600_000L) }
         }
         if (wifi == null) {
-            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            // The low-latency mode only counts while the screen is on, and here it's mostly off. (From Android 14 the older one is mapped to it anyway.)
+            val mode = if (Build.VERSION.SDK_INT >= 34) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
             wifi = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager)
                 .createWifiLock(mode, "Zapline:casting").apply { setReferenceCounted(false); acquire() }
         }
@@ -106,12 +116,12 @@ class CastService : Service() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Casting", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Shown while Zapline is sending a channel to your TV"
+                description = "Shown while Zapline is sending something to your TV"
                 setShowBadge(false)
             })
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        val open = PendingIntent.getActivity(this, 0, if (TvLink.session != null) Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_TV, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP) else packageManager.getLaunchIntentForPackage(packageName) ?: Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
         val toggle = PendingIntent.getService(this, 1, Intent(this, CastService::class.java).setAction(ACTION_TOGGLE), flags)
         val stop = PendingIntent.getService(this, 2, Intent(this, CastService::class.java).setAction(ACTION_STOP), flags)
         return NotificationCompat.Builder(this, CHANNEL)
@@ -132,7 +142,7 @@ class CastService : Service() {
         try { cast()?.sessionManager?.removeSessionManagerListener(sessions, CastSession::class.java) } catch (_: Throwable) {}
         try { wake?.release() } catch (_: Exception) {}
         try { wifi?.release() } catch (_: Exception) {}
-        wake = null; wifi = null
+        wake = null; wifi = null; if (running === this) running = null
         Health.casting = false
         CastProxy.stopLive()
         super.onDestroy()

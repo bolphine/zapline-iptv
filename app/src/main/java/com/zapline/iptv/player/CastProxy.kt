@@ -46,7 +46,10 @@ object CastProxy {
     }
 
     /** The phone's address on the local network (Wi-Fi first), or null when there isn't one (e.g. mobile data only). */
-    fun lanAddress(): String? = try {
+    /** For tests: the address to use instead. */
+    @Volatile internal var lan: String? = null
+
+    fun lanAddress(): String? = lan ?: try {
         val all = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isVirtual }
         val ordered = all.sortedBy { n -> if (n.name.startsWith("wlan") || n.name.startsWith("eth")) 0 else if (n.name.startsWith("rmnet")) 2 else 1 }
         ordered.asSequence()
@@ -108,6 +111,28 @@ object CastProxy {
             Kind.HLS -> Prepared("$base/p/${register(src)}/index.m3u8", kind)
             Kind.FILE -> Prepared("$base/p/${register(src)}/media.${extOf(ch.url, "mp4")}", kind)
         }
+    }
+
+    // ---- one film for a TV without Google Cast ----
+    private class OnTv(val id: String, val relay: com.zapline.iptv.cast.FileRelay)
+    @Volatile private var film: OnTv? = null
+
+    /** Addresses for the film and its subtitles that the TV can open; null when the phone isn't on a home network. */
+    fun film(r: com.zapline.iptv.cast.FileRelay, title: String, subtitles: String?, host: String? = lanAddress()): Pair<String, String?>? {
+        val ip = host ?: return null; val id = java.util.UUID.randomUUID().toString().take(8); val base = "http://$ip:${port()}/f/$id"
+        val name = title.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').take(60).ifEmpty { "film" }
+        val sub = subtitles?.let { r.subtitles = it.toByteArray(); "$base/$name.srt" }; r.subtitlesUrl = sub
+        film = OnTv(id, r)
+        return "$base/$name.${r.ending}" to sub
+    }
+    fun noFilm() { film = null }
+
+    private fun serveFilm(out: OutputStream, id: String?, file: String?, req: Req, headOnly: Boolean) {
+        val f = film?.takeIf { it.id == id }?.relay ?: return send(out, 404, "text/plain", "gone".toByteArray())
+        if (file?.endsWith(".srt") == true) return f.subtitles?.let { send(out, 200, "text/srt; charset=utf-8", it, headOnly) } ?: send(out, 404, "text/plain", ByteArray(0))
+        try { f.answer(req.headers["range"], headOnly, out) { code, h -> head(out, code, when (code) { 206 -> "Partial Content"; 416 -> "Range Not Satisfiable"; else -> "OK" }, h) } }
+        catch (e: com.zapline.iptv.cast.FileRelay.Refused) { send(out, 502, "text/plain", e.message.orEmpty().toByteArray()) }
+        out.flush()
     }
 
     fun stopLive() {
@@ -185,6 +210,7 @@ object CastProxy {
                 val parts = req.path.substringBefore('?').trim('/').split('/')
                 when (parts.getOrNull(0)) {
                     "t" -> serveLive(out, parts.getOrNull(1), parts.getOrNull(2), headOnly)
+                    "f" -> serveFilm(out, parts.getOrNull(1), parts.getOrNull(2), req, headOnly)
                     "p" -> serveProxied(out, sources[parts.getOrNull(1) ?: ""], req, headOnly)
                     else -> send(out, 404, "text/plain", "not found".toByteArray())
                 }

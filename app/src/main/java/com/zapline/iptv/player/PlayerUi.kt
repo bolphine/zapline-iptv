@@ -279,8 +279,10 @@ fun VideoSurface(
             }
         }
         pane.status?.takeIf { pane.error == null }?.let {
-            Text(it, Modifier.align(Alignment.BottomCenter).padding(bottom = 90.dp).clip(RoundedCornerShape(12.dp))
-                .background(Scrim).padding(horizontal = 14.dp, vertical = 8.dp), color = OnVideo, style = MaterialTheme.typography.bodySmall)
+            // In the small picture of the upright page, in the gap under the play button rather than behind it.
+            val small = host.controls && !host.surf && !host.multi && androidx.compose.ui.platform.LocalConfiguration.current.let { c -> c.screenHeightDp > c.screenWidthDp }
+            Text(it, (if (small) Modifier.align(Alignment.BottomCenter).padding(bottom = 42.dp) else Modifier.align(Alignment.BottomCenter).padding(bottom = 90.dp)).clip(RoundedCornerShape(12.dp))
+                .background(Scrim).padding(horizontal = 14.dp, vertical = if (small) 4.dp else 8.dp), color = OnVideo, style = MaterialTheme.typography.bodySmall, maxLines = if (small) 1 else 3, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -711,7 +713,7 @@ internal fun CastButton(host: PlayerHost) {
     val c = host.caster ?: return
     val on = c.deviceName != null
     IconButton(onClick = { host.panel = Panel.CAST }) {
-        Icon(if (on) Icons.Default.CastConnected else Icons.Default.Cast, if (on) "Casting to ${c.deviceName}" else "Cast to TV",
+        Icon(if (on) Icons.Default.CastConnected else Icons.Default.Cast, if (on) "Playing on ${c.deviceName}" else "Play on TV",
             tint = if (on) Palette.Tally else OnVideo)
     }
 }
@@ -723,7 +725,7 @@ private fun CastPanel(host: PlayerHost) {
     DisposableEffect(Unit) { c.startScan(); onDispose { c.stopScan() } }
     var waited by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(8_000); waited = true }
-    PanelTitle("Cast to TV") { host.panel = Panel.NONE }
+    PanelTitle("Play on TV") { host.panel = Panel.NONE }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
         c.deviceName?.let { name ->
             Row(
@@ -765,14 +767,15 @@ private fun CastPanel(host: PlayerHost) {
             }
             if (waited) {
                 Text(
-                    "Nothing yet. Check the phone and the TV/Chromecast are on the same Wi-Fi network, and that the TV is on. " +
-                        "Some guest or mesh networks block casting.",
+                    "Nothing yet. Check the TV is on and that it and this phone are on the same Wi-Fi, not a guest network. A VPN on the phone can hide the TV too. " +
+                        "On an LG, look in the TV's settings under Connection or Network for LG Connect Apps (or Mobile TV On) and turn it on.",
                     Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Muted,
                 )
             }
         }
         Text(
-            "Live channels are relayed through this phone to the TV, so keep the phone on Wi-Fi. You can lock it or leave the app.",
+            if (host.main.isVod) "Only the film goes to the TV, not your screen. It passes through this phone, so keep it on Wi-Fi. You can lock it or use other apps."
+            else "Live channels are relayed through this phone to the TV, so keep the phone on Wi-Fi. You can lock it or leave the app.",
             Modifier.padding(10.dp, 18.dp, 10.dp, 12.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Faint,
         )
     }
@@ -794,11 +797,12 @@ private fun CastingOverlay(host: PlayerHost, actions: PlayerActions) {
         Caster.State.LOADING -> "Starting on $name…"
         Caster.State.BUFFERING -> "Buffering on $name…"
         Caster.State.PLAYING -> "Playing on $name"
-        Caster.State.PAUSED -> "Paused on $name"
+        Caster.State.PAUSED -> if (c.stopped) "Stopped on $name" else "Paused on $name"
         Caster.State.ERROR -> "Problem on $name"
         Caster.State.IDLE -> "Connected to $name"
     }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xF2101018), Color(0xF2000000))))) {
+    // Solid, and it keeps touches: nothing of the player underneath shows or can be pressed by mistake.
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF15131F), Color.Black))).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
         IconButton(onClick = { actions.exit() }, modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.safeDrawing)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = OnVideo)
         }
@@ -813,7 +817,7 @@ private fun CastingOverlay(host: PlayerHost, actions: PlayerActions) {
                 Icon(Icons.Default.CastConnected, null, tint = if (c.state == Caster.State.ERROR) MaterialTheme.colorScheme.error else Palette.Tally,
                     modifier = Modifier.size(40.dp))
             }
-            Text(status, Modifier.padding(top = 14.dp), color = OnVideoMuted, style = MaterialTheme.typography.labelLarge)
+            Text((if (c.state == Caster.State.LOADING) c.message ?: pane.status else null) ?: status, Modifier.padding(top = 14.dp), color = OnVideoMuted, style = MaterialTheme.typography.labelLarge)
             Text(e?.name.orEmpty(), Modifier.padding(top = 6.dp), color = OnVideo, style = MaterialTheme.typography.headlineSmall,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             cur?.let { p ->
@@ -829,6 +833,8 @@ private fun CastingOverlay(host: PlayerHost, actions: PlayerActions) {
                     if ((e?.variants?.size ?: 0) > 1) Pill("Try another version") { pane.cycleVersion() }
                 }
             }
+            if (!live && c.durationMs > 0) TvTimeline(c, Modifier.padding(top = 20.dp).widthIn(max = 520.dp))
+            if (!live && e != null) PlaybackHooks.extras?.takeIf { pane.hooked }?.skipAt(e, c.positionMs, c.durationMs)?.let { s -> Spacer(Modifier.height(8.dp)); Pill(s.label) { c.seekTo(s.endMs) } }
             Row(Modifier.padding(top = 26.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (live && pane.items.size > 1) RoundButton(Icons.Default.SkipPrevious, "Previous channel", 52.dp) { pane.step(-1) }
                 if (!live) RoundButton(Icons.Default.Replay10, "Back 10 seconds", 52.dp) { c.seekBy(-10_000) }
@@ -837,24 +843,45 @@ private fun CastingOverlay(host: PlayerHost, actions: PlayerActions) {
                     if (c.state == Caster.State.PAUSED) "Play on TV" else "Pause on TV", 68.dp, accent = true,
                 ) { c.togglePause() }
                 if (!live) RoundButton(Icons.Default.Forward10, "Forward 10 seconds", 52.dp) { c.seekBy(10_000) }
+                if (!live && e != null && remember(e.key) { pane.items.getOrNull(pane.index + 1)?.let { TvLink.follows(e, it) } == true }) RoundButton(Icons.Default.SkipNext, "Next episode", 52.dp) { pane.step(1) }
                 if (live && pane.items.size > 1) RoundButton(Icons.Default.SkipNext, "Next channel", 52.dp) { pane.step(1) }
             }
             Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { c.setVolumeStep(false) }) { Icon(Icons.AutoMirrored.Filled.VolumeDown, "TV volume down", tint = OnVideo) }
                 IconButton(onClick = { c.setVolumeStep(true) }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "TV volume up", tint = OnVideo) }
+                if (c.onTv && pane.hooked && e != null) {
+                    var on by remember(e.key) { mutableStateOf(TvLink.subtitlesOn(e)) }
+                    IconButton(onClick = { on = !on; TvLink.setSubtitles(on) }) { Icon(Icons.Default.ClosedCaption, if (on) "Turn subtitles off on the TV" else "Turn subtitles on on the TV", tint = if (on) Palette.Tally else OnVideo) }
+                }
                 if (live && pane.items.size > 1) {
                     IconButton(onClick = { host.panel = Panel.KEYPAD }) { Icon(Icons.Default.Dialpad, "Channel number", tint = OnVideo) }
                     IconButton(onClick = { host.panel = Panel.CHANNELS }) { Icon(Icons.AutoMirrored.Filled.List, "Channel list", tint = OnVideo) }
                 }
             }
+            pane.entry?.let { en -> pane.channel?.let { ch -> PlaybackHooks.extras?.takeIf { pane.hooked && !live }?.versionLabel(en, ch) } }?.let { Text(it, Modifier.padding(top = 6.dp), color = OnVideoMuted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
             Spacer(Modifier.height(10.dp))
-            Pill("Stop casting") { c.disconnect() }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (!live && (e?.variants?.size ?: 0) > 1 && c.state != Caster.State.ERROR) Pill("Another version") { pane.cycleVersion() }; Pill("Stop casting") { c.disconnect() } }
+            if (!live) Text("The film goes to the TV through this phone. Keep it on Wi-Fi; you can lock it or use other apps.", Modifier.padding(top = 14.dp).widthIn(max = 420.dp), color = OnVideoMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
+    }
+}
+
+/** How far the film on the TV is; drag to go somewhere else in it. */
+@Composable
+private fun TvTimeline(c: Caster, modifier: Modifier) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val at = drag?.let { (it * c.durationMs).toLong() } ?: c.positionMs
+    Column(modifier.fillMaxWidth()) {
+        androidx.compose.material3.Slider((at.toFloat() / c.durationMs).coerceIn(0f, 1f), { drag = it }, Modifier.semantics { contentDescription = "Place on the TV" }, onValueChangeFinished = { drag?.let { c.seekTo((it * c.durationMs).toLong()) }; drag = null },
+            colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Palette.Tally, activeTrackColor = Palette.Tally, inactiveTrackColor = Color(0x40FFFFFF)))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(Pane.formatTime(at), color = OnVideo, style = MaterialTheme.typography.labelMedium); Text("-" + Pane.formatTime((c.durationMs - at).coerceAtLeast(0)), color = OnVideoMuted, style = MaterialTheme.typography.labelMedium) }
     }
 }
 
 @Composable
 private fun CenterControls(pane: Pane, large: Boolean = true, onTouch: () -> Unit) {
+    // What went wrong, and its Retry button, sit in the same place.
+    if (pane.isVod && (pane.error != null || pane.busyText != null)) return
     val view = androidx.compose.ui.platform.LocalView.current
     val big = if (large) 72.dp else 56.dp
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (large && pane.chapters.size > 1) 16.dp else if (large) 36.dp else 20.dp)) {

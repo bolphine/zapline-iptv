@@ -47,15 +47,16 @@ class CastOptionsProvider : OptionsProvider {
 class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
     enum class State { IDLE, CONNECTING, LOADING, BUFFERING, PLAYING, PAUSED, ERROR }
 
-    class Device(val id: String, val name: String, val description: String?, val connecting: Boolean, val selected: Boolean)
+    class Device(val id: String, val name: String, val description: String?, val connecting: Boolean, val selected: Boolean, internal val tv: com.zapline.iptv.cast.Tv? = null)
 
-    private val app = ctx.applicationContext
+    internal val app = ctx.applicationContext
     private val cast: CastContext? = try { CastContext.getSharedInstance(app) } catch (_: Throwable) { null }
     private val router: MediaRouter? = if (cast == null) null else try { MediaRouter.getInstance(app) } catch (_: Throwable) { null }
     private val selector: MediaRouteSelector? = try { cast?.mergedSelector } catch (_: Throwable) { null }
         ?: try { MediaRouteSelector.Builder().addControlCategory(CastMediaControlIntent.categoryForCast(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)).build() } catch (_: Throwable) { null }
 
-    val available get() = cast != null && router != null && selector != null
+    /** Google Cast needs Play services; TVs like LG's don't (see [TvLink]). */
+    val available get() = cast != null && router != null && selector != null || film
 
     var devices by mutableStateOf<List<Device>>(emptyList()); private set
     var deviceName by mutableStateOf<String?>(null); private set
@@ -64,6 +65,18 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
     var scanning by mutableStateOf(false); private set
     /** Title on the TV right now. */
     var nowTitle by mutableStateOf<String?>(null); private set
+    var positionMs by mutableStateOf(0L); private set
+    var durationMs by mutableStateOf(0L); private set
+    /** A film or episode is up, not a live channel: only those can go to TVs without Google Cast. */
+    var film = false
+    /** The film on the TV ended by itself (Google Cast; [TvLink] sees to its own). */
+    var onFinished: (() -> Unit)? = null
+    /** Where the film on the TV is, now and then, to be saved. */
+    var onPlace: ((Long, Long) -> Unit)? = null
+    val onTv get() = TvLink.session != null
+    /** Turned off with the TV's own remote, or played to the end: "play" puts it on again. */
+    var stopped by mutableStateOf(false); private set
+    private var wasTv = false
 
     private var loadedUrl: String? = null
     private var client: RemoteMediaClient? = null
@@ -78,7 +91,17 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
         override fun onRouteUnselected(r: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) = refreshDevices()
     }
 
+    private val tvs = java.util.concurrent.ConcurrentHashMap<String, com.zapline.iptv.cast.Tv>()
+    @Volatile private var finder: Any? = null
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Back on this screen after a while: the TV may have been let go of meanwhile. */
+    fun sync() { if (wasTv && !onTv) { wasTv = false; quiet = client != null; detached(null); quiet = false } }
+
     fun startScan() {
+        if (film) { val me = Any(); finder = me; scanning = true
+            kotlin.concurrent.thread(isDaemon = true, name = "tv-find") { TvLink.find(app, { finder !== me }) { t -> tvs[t.id] = t; ui.post { refreshDevices() } } } }
+        refreshDevices()
         val r = router ?: return; val s = selector ?: return
         try {
             r.addCallback(s, routerCallback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN or MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
@@ -88,27 +111,41 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
     }
 
     fun stopScan() {
+        finder = null
         try { router?.removeCallback(routerCallback) } catch (_: Throwable) {}
         scanning = false
     }
 
     private fun refreshDevices() {
-        val r = router ?: return; val s = selector ?: return
-        devices = try {
+        val own = if (film) tvs.values.map { Device("tv:" + it.id, it.name, "The TV's own player · plays most files", false, false, it) }.sortedBy { it.name.lowercase() } else emptyList()
+        val r = router; val s = selector
+        if (r == null || s == null) { devices = own; return }
+        devices = own + try {
             r.routes.filter { !it.isDefaultOrBluetooth && it.isEnabled && it.matchesSelector(s) }.map {
-                Device(it.id, it.name, it.description, it.connectionState == MediaRouter.RouteInfo.CONNECTION_STATE_CONNECTING, it.isSelected)
+                Device(it.id, it.name, (it.description?.takeIf { d -> d.isNotBlank() } ?: "Google Cast") + (if (own.isNotEmpty()) " · fewer file types" else ""), it.connectionState == MediaRouter.RouteInfo.CONNECTION_STATE_CONNECTING, it.isSelected)
             }.sortedBy { it.name.lowercase() }
         } catch (_: Throwable) { emptyList() }
     }
 
     fun connect(d: Device) {
+        d.tv?.let { tv ->
+            if (client != null) { quiet = true; endGoogle(); quiet = false }
+            state = State.CONNECTING; message = null; deviceName = tv.name
+            TvLink.listener = tvListener; TvLink.connect(app, tv); onConnected(true); return
+        }
+        if (onTv) { quiet = true; TvLink.disconnect(); quiet = false }
         val r = router ?: return
         val route = r.routes.firstOrNull { it.id == d.id } ?: return
         state = State.CONNECTING; message = null; deviceName = d.name
         try { r.selectRoute(route) } catch (e: Throwable) { state = State.ERROR; message = "Couldn't connect to ${d.name}" }
     }
 
-    fun disconnect() {
+    /** Changing from one TV to another: the phone shouldn't start playing in between. */
+    private var quiet = false
+
+    fun disconnect() { if (onTv) TvLink.disconnect() else endGoogle() }
+
+    private fun endGoogle() {
         try { cast?.sessionManager?.endCurrentSession(true) } catch (_: Throwable) {}
         try { router?.unselect(MediaRouter.UNSELECT_REASON_STOPPED) } catch (_: Throwable) {}
     }
@@ -122,12 +159,12 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
     private val listener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarted(s: CastSession, id: String) = attached(s)
         override fun onSessionResumed(s: CastSession, wasSuspended: Boolean) = attached(s)
-        override fun onSessionEnded(s: CastSession, error: Int) = detached(null)
+        override fun onSessionEnded(s: CastSession, error: Int) = left(null)
         override fun onSessionStarting(s: CastSession) { state = State.CONNECTING; deviceName = s.castDevice?.friendlyName ?: deviceName }
-        override fun onSessionStartFailed(s: CastSession, error: Int) = detached("Couldn't connect to the TV. Check it's on the same Wi-Fi.")
+        override fun onSessionStartFailed(s: CastSession, error: Int) = left("Couldn't connect to the TV. Check it's on the same Wi-Fi.")
         override fun onSessionEnding(s: CastSession) {}
         override fun onSessionResuming(s: CastSession, id: String) {}
-        override fun onSessionResumeFailed(s: CastSession, error: Int) = detached(null)
+        override fun onSessionResumeFailed(s: CastSession, error: Int) = left(null)
         override fun onSessionSuspended(s: CastSession, reason: Int) { state = State.CONNECTING; message = "Reconnecting to the TV…" }
     }
 
@@ -141,6 +178,9 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
         onConnected(true)
     }
 
+    /** Google Cast let go. When that's because the film moved to a TV's own player, nothing else changes. */
+    private fun left(msg: String?) { if (onTv) { client?.unregisterCallback(remoteCallback); client = null } else detached(msg) }
+
     private fun detached(msg: String?) {
         client?.unregisterCallback(remoteCallback)
         client = null
@@ -150,12 +190,34 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
         message = msg
         CastProxy.stopLive()
         CastService.stop(app)
-        if (was || msg == null) onConnected(false)
+        positionMs = 0; durationMs = 0; stopped = false
+        if (!quiet && (was || msg == null)) onConnected(false)
     }
 
-    val connected: Boolean get() = client != null
+    val connected: Boolean get() = client != null || onTv
+
+    private val tvListener: (com.zapline.iptv.cast.TvSession.Status) -> Unit = { x -> fromTv(x) }
+    private fun fromTv(x: com.zapline.iptv.cast.TvSession.Status) {
+        val s = TvLink.session ?: run { wasTv = false; return detached(null) }
+        wasTv = true; stopped = x.state == com.zapline.iptv.cast.TvSession.State.STOPPED || x.state == com.zapline.iptv.cast.TvSession.State.FINISHED
+        deviceName = s.tv.name; positionMs = x.positionMs; durationMs = x.durationMs; message = x.message; x.title?.let { nowTitle = it }
+        state = when (x.state) {
+            com.zapline.iptv.cast.TvSession.State.LOADING -> if (x.positionMs > 0 && x.durationMs > 0) State.BUFFERING else State.LOADING
+            com.zapline.iptv.cast.TvSession.State.PLAYING -> State.PLAYING
+            com.zapline.iptv.cast.TvSession.State.PAUSED, com.zapline.iptv.cast.TvSession.State.STOPPED, com.zapline.iptv.cast.TvSession.State.FINISHED -> State.PAUSED
+            com.zapline.iptv.cast.TvSession.State.ERROR, com.zapline.iptv.cast.TvSession.State.LOST -> State.ERROR
+            else -> State.IDLE
+        }
+    }
+    private val ticker = object : Runnable { override fun run() {
+        client?.let { c -> try { if (c.hasMediaSession()) { positionMs = c.approximateStreamPosition; durationMs = c.streamDuration.coerceAtLeast(0); if (film && state == State.PLAYING && durationMs > 0 && ++ticks % 5 == 0) onPlace?.invoke(positionMs, durationMs) } } catch (_: Throwable) {} }
+        ui.postDelayed(this, 1_000)
+    } }
+    private var ticks = 0
 
     fun start() {
+        ui.removeCallbacks(ticker); ui.post(ticker)
+        TvLink.listener = tvListener; if (onTv) fromTv(TvLink.status)
         val sm = cast?.sessionManager ?: return
         kotlin.concurrent.thread(isDaemon = true) { try { CastProxy.port() } catch (_: Exception) {} }   // bind off the main thread
         try {
@@ -165,6 +227,7 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
     }
 
     fun stop() {
+        ui.removeCallbacks(ticker); if (TvLink.listener === tvListener) TvLink.listener = null
         try { cast?.sessionManager?.removeSessionManagerListener(listener, CastSession::class.java) } catch (_: Throwable) {}
         stopScan()
     }
@@ -239,7 +302,7 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
             MediaStatus.PLAYER_STATE_LOADING -> State.LOADING
             MediaStatus.PLAYER_STATE_IDLE -> when (s.idleReason) {
                 MediaStatus.IDLE_REASON_ERROR -> { message = failureText(s.mediaInfo?.streamType == MediaInfo.STREAM_TYPE_LIVE, CastProxy.Kind.HLS); State.ERROR }
-                MediaStatus.IDLE_REASON_FINISHED -> State.IDLE
+                MediaStatus.IDLE_REASON_FINISHED -> { if (state != State.IDLE && film) { if (durationMs > 0) onPlace?.invoke(durationMs, durationMs); onFinished?.invoke() }; State.IDLE }
                 else -> if (state == State.LOADING) State.LOADING else State.IDLE
             }
             else -> state
@@ -247,12 +310,21 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
         if (state == State.PLAYING) message = null
     }
 
+    fun failed(m: String) { state = State.ERROR; message = m }
+
     fun togglePause() {
+        if (onTv) return TvLink.toggle()
         val c = client ?: return
         try { if (state == State.PLAYING || state == State.BUFFERING) c.pause() else c.play() } catch (_: Throwable) {}
     }
 
+    fun seekTo(ms: Long) {
+        if (onTv) return TvLink.seekTo(ms)
+        try { client?.seek(com.google.android.gms.cast.MediaSeekOptions.Builder().setPosition(ms.coerceAtLeast(0)).build()); positionMs = ms } catch (_: Throwable) {}
+    }
+
     fun seekBy(ms: Long) {
+        if (onTv) return TvLink.seekBy(ms)
         val c = client ?: return
         try {
             c.seek(com.google.android.gms.cast.MediaSeekOptions.Builder().setPosition((c.approximateStreamPosition + ms).coerceAtLeast(0)).build())
@@ -260,6 +332,7 @@ class Caster(ctx: Context, private val onConnected: (Boolean) -> Unit) {
     }
 
     fun setVolumeStep(up: Boolean) {
+        if (onTv) return TvLink.louder(up)
         val s = try { cast?.sessionManager?.currentCastSession } catch (_: Throwable) { null } ?: return
         try { s.volume = (s.volume + if (up) 0.05 else -0.05).coerceIn(0.0, 1.0) } catch (_: Throwable) {}
     }

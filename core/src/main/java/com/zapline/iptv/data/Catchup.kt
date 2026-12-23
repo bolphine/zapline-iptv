@@ -81,13 +81,13 @@ object Catchup {
             "duration" to (end - start) / 1000, "offset" to (now - start) / 1000,
         )
         // {duration:60} = duration in minutes etc.
-        r = Regex("\\{duration:(\\d+)}").replace(r) { m -> ((end - start) / 1000 / m.groupValues[1].toLong().coerceAtLeast(1)).toString() }
+        r = Regex("\\{duration:(\\d+)\\}").replace(r) { m -> ((end - start) / 1000 / m.groupValues[1].toLong().coerceAtLeast(1)).toString() }
         for ((k, v) in sec) { r = r.replace("{$k}", v.toString()).replace("\${$k}", v.toString()) }
         val parts = mapOf("Y" to "%04d".format(st.year), "m" to "%02d".format(st.monthValue), "d" to "%02d".format(st.dayOfMonth),
             "H" to "%02d".format(st.hour), "M" to "%02d".format(st.minute), "S" to "%02d".format(st.second))
         for ((k, v) in parts) r = r.replace("{$k}", v)
         // {utc:Y-m-d-H-M-S} style
-        r = Regex("\\{(utc|start|utcend|end):([^}]+)}").replace(r) { m ->
+        r = Regex("\\{(utc|start|utcend|end):([^}]+)\\}").replace(r) { m ->
             val at = if (m.groupValues[1] in setOf("utc", "start")) st else en
             m.groupValues[2].replace("Y", "%04d".format(at.year)).replace("m", "%02d".format(at.monthValue))
                 .replace("d", "%02d".format(at.dayOfMonth)).replace("H", "%02d".format(at.hour))

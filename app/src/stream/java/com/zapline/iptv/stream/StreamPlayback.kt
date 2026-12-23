@@ -29,16 +29,19 @@ class StreamPlayback(
     private val downloads: Downloads? = null,
 ) : PlaybackHooks.Resolver, PlaybackHooks.Extras {
 
-    private val targets = ConcurrentHashMap<String, Target>()
-    private val segments = ConcurrentHashMap<String, Segments>()
-    /** Which source each slot played, so labels and "same release next episode" work. */
-    private val playedSource = ConcurrentHashMap<String, Source>()
     private val bg = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         const val SCHEME = "zstream:"
         fun entryKey(t: Target) = "vod|stream|${t.key}"
         private const val DEFAULT_SLOTS = 6
+
+        // Kept for as long as the app is, not per screen: a series on the TV carries on after the app has been closed and opened again.
+        private val targets = ConcurrentHashMap<String, Target>()
+        private val segments = ConcurrentHashMap<String, Segments>()
+        /** Which source each slot played, so labels and "same release next episode" work. */
+        private val playedSource = ConcurrentHashMap<String, Source>()
+        private val pinned = ConcurrentHashMap<String, List<Source>>()
     }
 
     fun install() { PlaybackHooks.resolver = this; PlaybackHooks.extras = this }
@@ -60,7 +63,6 @@ class StreamPlayback(
         pinned[t.key] = order
         return entry(t, list, keepPin = true)
     }
-    private val pinned = ConcurrentHashMap<String, List<Source>>()
 
     private fun slotOf(url: String) = url.substringAfterLast('#').toIntOrNull() ?: 0
 
@@ -173,6 +175,15 @@ class StreamPlayback(
         val s = segments[targets[entry.key]?.key ?: return emptyList()] ?: return emptyList()
         fun f(n: String, l: List<LongRange>) = l.map { PlaybackHooks.Skip(n, it.first, if (it.last < 0) durMs else it.last) }
         return f("Recap", s.recap) + f("Intro", s.intro) + f("Credits", s.credits) + f("Preview", s.preview)
+    }
+
+    override suspend fun forTv(entry: PlayEntry, tried: Set<Int>): Int? {
+        val t = targets[entry.key] ?: return null
+        // One picked by hand, or already downloaded, is what was asked for.
+        if (tried.isEmpty() && (pinned[t.key] != null || downloads?.localFile(t.key) != null)) return null
+        val list = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { sourcesFor(t) } }.getOrNull()?.take(entry.variants.size) ?: return null
+        val pick = if (tried.isEmpty()) Picker.forTv(list) else Picker.plainerForTv(list, tried.mapNotNull { list.getOrNull(it)?.key }.toSet())
+        return pick?.let { p -> list.indexOfFirst { it.key == p.key } }?.takeIf { it > 0 || tried.isNotEmpty() }
     }
 
     override fun lighter(entry: PlayEntry, ch: Channel): Int? {

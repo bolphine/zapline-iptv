@@ -52,6 +52,8 @@ object PlaybackHooks {
         fun chapters(entry: PlayEntry, marks: List<Mark>, durMs: Long) {}
         /** The version to switch to when [ch] keeps stopping to load, or null. */
         fun lighter(entry: PlayEntry, ch: Channel): Int? = null
+        /** The version of [entry] a TV's own player is most likely to manage, or null for the first. [tried] didn't play on it. */
+        suspend fun forTv(entry: PlayEntry, tried: Set<Int> = emptySet()): Int? = null
         /** Change to a lighter version without asking. */
         val autoLighter: Boolean get() = false
         /** Connection speed seen while playing. */

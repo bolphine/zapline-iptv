@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
@@ -277,6 +278,9 @@ internal fun LazyListScope.vodDetails(host: PlayerHost, actions: PlayerActions, 
                 }
                 Quick(Icons.Default.PictureInPictureAlt, "Mini", Modifier.weight(1f)) { actions.enterPip() }
                 Quick(Icons.Default.Tune, "More", Modifier.weight(1f)) { host.panel = Panel.SETTINGS }
+            }
+            if (host.caster != null) Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Night).clickable { host.panel = Panel.CAST }.padding(vertical = 13.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Cast, null, Modifier.size(20.dp), tint = Palette.Text); Text("Play on TV", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelLarge)
             }
             about?.text?.let { Text(it, Modifier.padding(top = 16.dp).clickable { more = !more }, style = MaterialTheme.typography.bodyMedium, color = Palette.Muted, maxLines = if (more) 30 else 4, overflow = TextOverflow.Ellipsis) }
         }
