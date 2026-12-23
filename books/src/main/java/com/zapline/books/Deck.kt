@@ -132,7 +132,7 @@ class Deck(private val ctx: Context) {
     suspend fun fetch(s: Shelved, copy: Copy? = null): Shelved {
         fun say(t: String) { scope.launch { if (state.value.book?.book?.id == s.book.id) state.value = state.value.copy(status = t) } }
         val pick = copy ?: run {
-            val f = Graph.finder.find(s.book)
+            val f = Graph.finder.first(s.book)
             f.best ?: throw java.io.IOException(f.problem ?: "No copy of this book was found.")
         }
         say(if (pick.ready == true) "Opening…" else "Getting it ready…")
@@ -179,7 +179,7 @@ class Deck(private val ctx: Context) {
                     if (f != null) FileByteSource(f).use { MediaProbe.probe(it) } else MediaProbe.probe(HttpByteSource(Web.client, Graph.links.get(t), t.headers, Web.AGENT))
                 } }.getOrNull() }
             } } }.awaitAll() } }
-            val known = if (s.book.archive == null && !s.book.id.startsWith("own:")) runCatching { Graph.names.get(s.book.id, settings.region) }.getOrNull() else null
+            val known = if (':' !in s.book.id) runCatching { Graph.names.get(s.book.id, settings.region) }.getOrNull() else null
             val cur = Graph.shelf.get(s.book.id) ?: return@launch
             if (cur.copyKey != s.copyKey) return@launch
             // The player's own measurements win; then the headers; a missing one is judged by its size.
@@ -398,7 +398,8 @@ class Deck(private val ctx: Context) {
 
     suspend fun nextInSeries(b: Book): Book? {
         val s = b.mainSeries ?: return null; val n = s.number?.toDoubleOrNull() ?: return null
-        return runCatching { Graph.audible.series(s.id).firstOrNull { x -> (x.series.firstOrNull { it.id == s.id }?.number?.toDoubleOrNull() ?: 0.0) > n && !x.upcoming() } }.getOrNull()
+        val e = b.edition
+        return runCatching { Graph.audible.series(s.id, e.dramatised).filter { it.edition.dramatised == e.dramatised && !it.upcoming() }.firstOrNull { x -> val m = x.series.firstOrNull { it.id == s.id }?.number?.toDoubleOrNull() ?: 0.0; m > n || m == n && (x.edition.part ?: 0) > (e.part ?: e.of ?: 99) } }.getOrNull()
     }
 
     /** Headphones, lock screen, watches and cars press "next" and "previous": for a book that means skipping, or chapters. */

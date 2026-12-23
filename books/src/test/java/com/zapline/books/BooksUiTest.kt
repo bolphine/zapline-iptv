@@ -1,5 +1,6 @@
 package com.zapline.books
 
+import kotlinx.coroutines.runBlocking
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
@@ -45,6 +46,7 @@ class BooksUiTest {
                     p.contains("/mylist?limit") -> ok("[]")
                     p.startsWith("/tb/torrents/checkcached") -> ok("[]")
                     p == "/ad/manifest.json" -> MockResponse().setBody("""{"name":"Audiobook addon","catalogs":[{"type":"audiobook","id":"s","extra":[{"name":"search","isRequired":true}]}]}""")
+                    p.startsWith("/ad/catalog/audiobook/s/search=iron") -> MockResponse().setHeadersDelay(1200, TimeUnit.MILLISECONDS).setBody("""{"metas":[{"id":"x:11","type":"audiobook","name":"Iron Gold - Pierce Brown","description":"⚡ Instant · M4B · 64 Kbps · 640 MB"},{"id":"x:12","type":"audiobook","name":"Iron Gold (Dramatized Adaptation) [Parts 1-2] - Pierce Brown","description":"⚡ Instant · MP3 · 128 Kbps · 1.2 GB"},{"id":"x:13","type":"audiobook","name":"Iron Gold (Part 1 of 2) (Dramatized Adaptation) - Pierce Brown","description":"Adds to TorBox on play · M4B · 610 MB"}]}""")
                     p.startsWith("/ad/catalog/audiobook/s/search=") -> MockResponse().setBody("""{"metas":[{"id":"x:1","type":"audiobook","name":"Andy Weir - Project Hail Mary [Ray Porter]","description":"⚡ Instant on TorBox\nM4B · 64 Kbps · 442 MB"},{"id":"x:2","type":"audiobook","name":"Andy Weir - The Martian","description":"⚡ Instant\nMP3 · 300 MB"}]}""")
                     p.startsWith("/ad/stream/audiobook/") -> MockResponse().setBody("""{"streams":[{"url":"${server.url("/files/phm.m4b")}","title":"Project Hail Mary.m4b","behaviorHints":{"filename":"Project Hail Mary.m4b","videoSize":463470592}}]}""")
                     // An addon that runs while the place it searches is out of reach: it calls that "no results".
@@ -168,6 +170,34 @@ class BooksUiTest {
         compose.onAllNodes(hasText("Settings")).onFirst()
         shot("10-page", 4000)
         scenario.close()
+    }
+
+    /** A dramatised version, found in the shop, in the listener's own places, and from the plain book's page. */
+    @Test fun findsTheDramatisedVersion() {
+        Graph.settings.welcomed = true; Graph.settings.addons = listOf(server.url("/ad/manifest.json").toString())
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Search").performClick()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("iron gold")
+        val t = System.currentTimeMillis()
+        waitFor("shop results") { has("Dramatised · part 1 of 2") && has("Dramatised · part 2 of 2") }
+        println("SHOP RESULTS AFTER ${System.currentTimeMillis() - t} ms")
+        waitFor("own places") { has("Your sources · 3") }
+        shot("14-search-editions", 3000)
+        compose.onNodeWithText("Dramatised").performClick(); waitFor("dramas") { has("Dramatised · part 1 of 2") && !has("Red Rising") }
+        shot("15-search-dramatised", 3000)
+        // Picked from the listener's own places: opens as that recording, and plays exactly that copy.
+        compose.onNodeWithText("Your sources", substring = true).performClick(); waitFor("list") { has("Iron Gold (Dramatized Adaptation) [Parts 1-2] - Pierce Brown") }
+        shot("16-search-sources", 1500)
+        compose.onNodeWithText("Iron Gold (Dramatized Adaptation) [Parts 1-2] - Pierce Brown").performClick()
+        waitFor("its page") { has("Listen") && has("Other versions") }
+        shot("17-dramatised-page", 3000)
+        compose.onNodeWithText("Listen").performClick()
+        waitFor("on the deck") { Graph.deck.now.value.book?.tracks?.isNotEmpty() == true }
+        Graph.deck.now.value.book!!.let { assertEquals("Iron Gold", it.book.name); assertTrue(it.book.edition.dramatised); assertTrue("Parts 1-2" in it.copyName!!) }
+        scenario.close()
+        // The shop's part 1 looks for part 1, never the plain reading.
+        val p1 = runBlocking { Graph.audible.search("iron gold", 40).first { it.edition.part == 1 } }
+        assertTrue(runBlocking { Graph.finder.find(p1) }.copies.filter { it.reason == null }.map { it.copy.name }.let { l -> l.size == 2 && l.all { "Dramatized" in it } })
     }
 
     @Test fun settingsLook() {

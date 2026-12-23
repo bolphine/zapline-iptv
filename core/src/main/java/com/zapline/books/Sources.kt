@@ -3,8 +3,13 @@ package com.zapline.books
 import com.zapline.iptv.stream.TorBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -36,6 +41,9 @@ data class Copy(
     val magnet: String? = null,
     /** TorBox item ("torrents:123"), addon stream page, or archive id. */
     val ref: String? = null,
+    /** What the place itself calls it ([title] can have more on the end), and its picture. */
+    val name: String = title,
+    val cover: String? = null,
 ) {
     enum class Kind { TORRENT, LIBRARY, ADDON, FREE }
     val key get() = hash?.lowercase() ?: ref ?: title
@@ -44,10 +52,13 @@ data class Copy(
 }
 
 /** [problem] is the one line to show when there's nothing to play. */
-data class Found(val copies: List<Ranked>, val notes: List<String>, val problem: String? = notes.firstOrNull()) {
+data class Found(val copies: List<Ranked>, val notes: List<String>, val problem: String? = notes.firstOrNull(), val waiting: List<String> = emptyList()) {
     data class Ranked(val copy: Copy, val score: Double, val reason: String?)
     val best get() = copies.firstOrNull { it.reason == null }?.copy
 }
+
+/** What the listener's own places have for words typed by hand, whatever book it is. */
+data class Look(val copies: List<Copy> = emptyList(), val notes: List<String> = emptyList(), val waiting: List<String> = emptyList())
 
 /** Decides which copies really are the book asked for, and which is best. */
 object Matcher {
@@ -55,27 +66,52 @@ object Matcher {
     fun words(s: String) = Names.plain(s.lowercase()).replace("&", " and ").replace(Regex("['’]"), "").split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
     private fun strong(s: String) = words(s).filter { it !in noise }.ifEmpty { words(s) }
 
+    /** The words that name this book. "The Lord of the Rings: The Return of the King" is about the king, not the series; "Dune: Book One…" is Dune. */
+    fun short(b: Book): String {
+        val s = shortTitle(b.title); val rest = b.title.substringBefore(" (").substringBefore(" [").substringAfter(": ", "").trim()
+        if (rest.isEmpty() || rest == s) return s
+        val w = strong(s).toSet()
+        val shared = b.series.any { strong(it.name).toSet() == w } || b.authors.any { a -> words(a).containsAll(w) }
+        return if (shared && !Regex("(?i)^(a|an|the)? ?(novel|book|volume|definitive|complete)\\b").containsMatchIn(rest)) rest else s
+    }
+
     private val suffix = setOf("jr", "sr", "phd", "md", "ii", "iii")
     /** The part of a name that every listing has: "J.K. Rowling", "JK Rowling" and "Rowling, J. K." all have "rowling". */
     fun surname(name: String): String = words(name).let { w -> w.lastOrNull { it !in suffix } ?: w.lastOrNull() ?: "" }
+
+    fun tidy(s: String) = s.lowercase().replace(Regex("[\u2018\u2019\u02BC`´]"), "'").replace(Regex("[^\\p{L}\\p{N}'-]+"), " ").replace(Regex("(^|\\s)[-']+|[-']+(?=\\s|$)"), "$1").replace(Regex("\\s+"), " ").trim()
 
     /**
      * What to type into a search box, best first. Sites match every word as written, so anything they might write
      * another way (initials, curly apostrophes, subtitles, punctuation) is left out rather than risked.
      */
     fun queries(b: Book): List<String> {
-        fun tidy(s: String) = s.lowercase().replace(Regex("[\u2018\u2019\u02BC`´]"), "'").replace(Regex("[^\\p{L}\\p{N}'-]+"), " ").replace(Regex("(^|\\s)[-']+|[-']+(?=\\s|$)"), "$1").replace(Regex("\\s+"), " ").trim()
-        val t = tidy(shortTitle(b.title)); val by = b.authors.firstOrNull()?.let(::surname).orEmpty()
+        val t = tidy(short(b)); val by = b.authors.firstOrNull()?.let(::surname).orEmpty()
         val plain = t.split(' ').filter { '\'' !in it }.joinToString(" ")
+        // Dramatised listings are few among many, and each site words them its own way.
+        if (b.edition.dramatised) return listOf("$t $by".trim(), "$t dramatized", "$t graphic audio", "$t dramatised", "$t full cast", t).distinct()
         return listOfNotNull("$t $by".trim(), t, "$plain $by".trim().takeIf { plain != t && words(plain).count { w -> w !in noise } >= 2 }).filter { it.isNotEmpty() }.distinct()
     }
 
     /** Title without the parts sellers add: "Dune: Book One in the Dune Chronicles" → "Dune". */
-    fun shortTitle(t: String) = t.substringBefore(" (").let { b -> b.substringBefore(": ").let { if (words(it).any { w -> w !in noise }) it else b } }.trim()
+    fun shortTitle(t: String) = t.substringBefore(" (").substringBefore(" [").let { b -> b.substringBefore(": ").let { if (words(it).any { w -> w !in noise }) it else b } }.trim()
 
-    fun reject(c: Copy, b: Book): String? {
+    fun reject(c: Copy, b: Book): String? = work(c, b) ?: run {
+        val e = Edition.of(c.name); val w = b.edition
+        when {
+            // A part number says as much: plain readings aren't sold in parts.
+            w.dramatised && !e.dramatised && e.part == null -> "Not the dramatised version"
+            !w.dramatised && e.dramatised -> "The dramatised version"
+            e.part != null && w.part != null && e.part != w.part -> "Part ${e.part}, not part ${w.part}"
+            e.part != null && w.part == null -> "Only part ${e.part}${e.of?.let { " of $it" } ?: ""}"
+            else -> null
+        }
+    }
+
+    /** Why a copy isn't this book at all, whichever edition. */
+    fun work(c: Copy, b: Book): String? {
         val have = words(c.title).toSet()
-        val want = strong(shortTitle(b.title))
+        val want = strong(short(b))
         val hit = want.count { it in have }
         if (hit < want.size && hit < want.size * 0.8) return "Another book"
         val surnames = b.authors.map(::surname).filter { it.isNotEmpty() }
@@ -97,7 +133,7 @@ object Matcher {
         s += b.narrators.count { n -> words(n).last() in have }.coerceAtMost(2) * 12.0
         s += when (c.format) { "M4B" -> 14.0; "M4A" -> 6.0; "FLAC" -> 2.0; "MP3" -> 5.0; else -> 0.0 }
         if (Regex("(?i)\\bunabridged\\b").containsMatchIn(c.title)) s += 4 else if (Regex("(?i)\\babridged\\b").containsMatchIn(c.title) && !b.abridged) s -= 60
-        if (Regex("(?i)graphic ?audio|dramati[sz]ed|full cast").containsMatchIn(c.title) && !Regex("(?i)dramati[sz]ed|full.cast").containsMatchIn(b.title + b.subtitle.orEmpty())) s -= 40
+        if (b.edition.part != null && Edition.of(c.name).part == b.edition.part) s += 10
         // About right for its length: 64–128 kbps speech. Whole-series bundles are far bigger and slower to open.
         if (c.size > 0 && b.minutes > 0) { val k = c.size * 8.0 / (b.minutes * 60) / 1000; s += when { k in 56.0..140.0 -> 12.0; k in 30.0..200.0 -> 6.0; k > 420 -> -14.0; else -> 0.0 } }
         val extra = words(c.title).count { it !in strong(b.title) && it !in noise }
@@ -125,9 +161,14 @@ object Matcher {
 
     /** This book's audio files in listening order. In a bundle of several books, only this one's. */
     fun pick(files: List<Entry>, b: Book): List<Entry> {
-        val a = files.filter { audio.containsMatchIn(it.path) && !Regex("(?i)\\bsample\\b").containsMatchIn(it.path) }
+        val a = files.filter { audio.containsMatchIn(it.path) && !Regex("(?i)\\bsample\\b").containsMatchIn(it.path) }.let { l ->
+            // A set of all the parts: only this one's files, when the files say which is which.
+            val e = b.edition; if (e.part == null || e.of == null) return@let l
+            val mine = l.filter { f -> Edition.of(f.path).let { it.part == e.part && (it.of == e.of || it.of == null) } }
+            if (mine.isNotEmpty() && l.any { f -> Edition.of(f.path).let { it.part != null && it.part != e.part && (it.of == e.of || it.of == null) } }) mine else l
+        }
         if (a.size <= 1) return a
-        val want = strong(shortTitle(b.title)).toSet()
+        val want = strong(short(b)).toSet()
         val seriesWords = b.series.flatMap { strong(it.name) }.toSet()
         fun closeness(s: String): Double { val w = words(s).toSet(); val own = want - seriesWords; val base = if (own.isEmpty()) want else own; return base.count { it in w }.toDouble() / base.size.coerceAtLeast(1) }
         val sorted = Comparator<Entry> { x, y -> natural(x.path, y.path) }
@@ -189,7 +230,21 @@ class BookAddon(link: String, private val http: OkHttpClient = Web.patient) {
         return this
     }
 
+    private val asked = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, kotlinx.coroutines.Deferred<List<Copy>>>>()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * One question is asked once: the search screen, a book's page and the play button want the same answer, and the
+     * second one waits for (or already has) the first one's. Failures aren't kept.
+     */
     suspend fun search(q: String): List<Copy> {
+        val now = System.currentTimeMillis()
+        val d = synchronized(asked) { asked[q]?.takeIf { now - it.first < 10 * 60_000 && !(it.second.isCompleted && it.second.getCompletionExceptionOrNull() != null) }?.second ?: scope.async { fetch(q) }.also { asked[q] = now to it } }
+        return d.await()
+    }
+    fun forget() = asked.clear()
+
+    private suspend fun fetch(q: String): List<Copy> {
         val c = catalogs ?: load().catalogs!!
         return c.flatMap { (type, id) ->
             JSONObject(ask("$base/catalog/${enc(type)}/${enc(id)}/search=${enc(q)}.json", http)).optJSONArray("metas").objects().mapNotNull { m ->
@@ -197,7 +252,7 @@ class BookAddon(link: String, private val http: OkHttpClient = Web.patient) {
                 val (hash, magnet) = torrentIn(m.optString("id"))
                 Copy(m.str("name")?.let { n -> n + (Regex("(?i)\\b(m4b|mp3|flac|m4a)\\b").find(d)?.value?.let { f -> if (n.contains(f, true)) "" else " $f" } ?: "") + (if (m.str("description") != null) " · " + m.str("description")!!.replace("\n", " · ").take(160) else "") } ?: return@mapNotNull null,
                     Copy.Kind.ADDON, name, com.zapline.iptv.stream.StremioAddon.sizeFrom(d), ready = when { Regex("⏳|will download|not cached|uncached|adds to", RegexOption.IGNORE_CASE).containsMatchIn(d) -> false; Regex("⚡|instant|\\bcached", RegexOption.IGNORE_CASE).containsMatchIn(d) -> true; else -> null },
-                    hash = hash, magnet = magnet, ref = "$base/stream/${enc(m.str("type") ?: type)}/${enc(m.optString("id"))}.json")
+                    hash = hash, magnet = magnet, name = m.str("name")!!, cover = m.str("poster")?.takeIf { it.startsWith("http") }, ref = "$base/stream/${enc(m.str("type") ?: type)}/${enc(m.optString("id"))}.json")
             }
         }.ifEmpty { trouble(q)?.let { throw java.io.IOException(it) }; emptyList() }
     }
@@ -289,41 +344,96 @@ class BookFinder(
     private val free: LibriVox = LibriVox(),
     private val grace: Long = 8_000,
 ) {
-    suspend fun find(b: Book): Found = coroutineScope {
-        // What the places that can search for any book had to say, and the rest (which only matters for the details).
-        val main = java.util.Collections.synchronizedList(ArrayList<String>()); val side = java.util.Collections.synchronizedList(ArrayList<String>())
-        val short = Matcher.shortTitle(b.title); val qs = Matcher.queries(b)
-        suspend fun <T> tryTo(who: () -> String, notes: MutableList<String>, limit: Long = 20_000, f: suspend () -> List<T>): List<T> = withTimeoutOrNull(limit) { try { f() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notes += "${who()}: ${e.message ?: "no answer"}"; emptyList() } } ?: run { notes += "${who()} took too long"; emptyList() }
-        /** Each wording in turn until one finds this book. */
-        suspend fun each(f: suspend (String) -> List<Copy>): List<Copy> { val l = ArrayList<Copy>(); for (q in qs) { l += f(q); if (l.any { Matcher.reject(it, b) == null }) break }; return l }
+    /** Everything there is, once every place has answered. */
+    suspend fun find(b: Book): Found { var f = Found(emptyList(), emptyList()); watch(b).collect { f = it }; return f }
+
+    /** Something to play, as soon as there is one. The free recording only wins when the others had a fair chance. */
+    suspend fun first(b: Book): Found = coroutineScope {
+        val ch = watch(b).produceIn(this); var last = Found(emptyList(), emptyList()); var until: Long? = null
+        while (true) {
+            last = (until.let { u -> if (u == null) ch.receiveCatching() else withTimeoutOrNull((u - System.currentTimeMillis()).coerceAtLeast(1)) { ch.receiveCatching() } })?.getOrNull() ?: break
+            val c = last.best ?: continue
+            if (c.ready == true && (c.kind != Copy.Kind.FREE || b.archive != null)) break
+            if (c.ready == true && until == null) until = System.currentTimeMillis() + grace
+        }
+        ch.cancel(); last
+    }
+
+    private var shelf: Pair<Long, List<Copy>>? = null
+    private suspend fun library(): List<Copy> = shelf?.takeIf { System.currentTimeMillis() - it.first < 60_000 }?.second
+        ?: torbox.library().map { Copy(it.name, Copy.Kind.LIBRARY, "Your TorBox", it.size, ready = it.ready, hash = it.hash, ref = "${it.type}:${it.id}") }.also { shelf = System.currentTimeMillis() to it }
+    /** Ask everything afresh next time. */
+    fun forget() { shelf = null; addons().forEach { it.forget() } }
+    private suspend fun cached(l: List<Copy>): List<Copy> { val h = l.mapNotNull { it.hash }; val c = if (h.isEmpty()) emptySet() else runCatching { torbox.cachedHashes(h) }.getOrDefault(emptySet()); return l.map { it.copy(ready = it.hash in c) } }
+
+    /** Asks each place at once; [each] is told whenever one has answered (or given up). */
+    private class Place(val name: () -> String, val main: Boolean, val limit: Long, val ask: suspend () -> List<Copy>)
+    private suspend fun gather(places: List<Place>, each: suspend (List<Copy>, main: List<String>, side: List<String>, waiting: List<String>) -> Unit) = coroutineScope {
+        val got = ArrayList<Copy>(); val main = ArrayList<String>(); val side = ArrayList<String>(); val left = places.toMutableList(); val lock = kotlinx.coroutines.sync.Mutex()
+        lock.withLock { each(emptyList(), emptyList(), emptyList(), left.filter { it.main }.map { it.name() }) }
+        places.forEach { p -> launch {
+            var note: String? = null
+            val l = withTimeoutOrNull(p.limit) { try { p.ask() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; note = "${p.name()}: ${e.message ?: "no answer"}"; emptyList() } } ?: run { note = "${p.name()} took too long"; emptyList() }
+            lock.withLock { got += l; note?.let { (if (p.main) main else side) += it }; left -= p; each(got.toList(), main.toList(), side.toList(), left.filter { it.main }.map { it.name() }) }
+        } }
+    }
+
+    /** Copies of [b] as they turn up: a new answer whenever a place replies. [Found.waiting] names those still looking. */
+    fun watch(b: Book): Flow<Found> = channelFlow {
+        val short = Matcher.short(b); val qs = Matcher.queries(b)
+        /** Each wording in turn until one finds this book; the next doesn't wait long for the one before. */
+        suspend fun each(f: suspend (String) -> List<Copy>): List<Copy> = coroutineScope {
+            val ch = kotlinx.coroutines.channels.Channel<Result<List<Copy>>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val out = ArrayList<Copy>(); var begun = 0; var done = 0; var failed: Throwable? = null; var answered = false
+            fun next() { val q = qs[begun++]; launch { ch.send(try { Result.success(f(q)) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Result.failure(e) }) } }
+            next()
+            while (done < begun) {
+                val r = if (begun < qs.size) withTimeoutOrNull(2_500) { ch.receive() } else ch.receive()
+                if (r == null) { next(); continue }
+                done++; r.onSuccess { out += it; answered = true }.onFailure { failed = it }
+                if (out.any { Matcher.reject(it, b) == null }) break
+                // A place that's down stays down: no use asking it in other words.
+                if (done == begun && begun < qs.size && r.isSuccess) next()
+            }
+            coroutineContext.cancelChildren()
+            if (!answered) failed?.let { throw it }
+            out
+        }
         val searchers = addons(); val index = if (hasKey()) indexers() else emptyList()
-        val quick = buildList {
-            b.archive?.let { a -> add(async { listOf(Copy("${b.title} – ${b.author}", Copy.Kind.FREE, "LibriVox", ready = true, ref = a)) }) }
-            if (b.archive == null) add(async { tryTo({ "LibriVox" }, side) { free.search((short + " " + (b.authors.firstOrNull() ?: "")).trim(), 6).filter { f -> Matcher.words(f.title).containsAll(Matcher.words(short)) }.map { Copy("${it.title} – ${it.author} (free recording)", Copy.Kind.FREE, "LibriVox", ready = true, ref = it.archive) } } })
-            if (hasKey()) add(async { tryTo({ "Your TorBox" }, side) { torbox.library().map { Copy(it.name, Copy.Kind.LIBRARY, "Your TorBox", it.size, ready = it.ready, hash = it.hash, ref = "${it.type}:${it.id}") } } })
-        }
-        val slow = buildList {
+        val places = buildList {
+            if (b.archive != null) add(Place({ "LibriVox" }, false, 5_000) { listOf(Copy("${b.title} – ${b.author}", Copy.Kind.FREE, "LibriVox", ready = true, ref = b.archive)) })
+            else if (!b.edition.dramatised) add(Place({ "LibriVox" }, false, 20_000) { free.search((short + " " + (b.authors.firstOrNull() ?: "")).trim(), 6).filter { f -> Matcher.words(f.title).containsAll(Matcher.words(short)) }.map { Copy("${it.title} – ${it.author} (free recording)", Copy.Kind.FREE, "LibriVox", ready = true, ref = it.archive) } })
+            if (hasKey()) add(Place({ "Your TorBox" }, false, 20_000) { library() })
             // An addon reads a dozen pages for each search, so it gets longer, above all when it runs on the phone itself.
-            searchers.forEach { a -> add(async { tryTo({ a.name }, main, 60_000) { each(a::search) } }) }
-            index.forEach { t -> add(async { tryTo({ t.name }, main, 40_000) { each(t::search) } }) }
+            searchers.forEach { a -> add(Place({ a.name }, true, 60_000) { each(a::search) }) }
+            index.forEach { t -> add(Place({ t.name }, true, 40_000) { cached(each(t::search)) }) }
         }
-        val near = quick.awaitAll().flatten()
-        // With something to play already, the slow places get a few more seconds, not a minute.
-        withTimeoutOrNull(if (near.any { it.ready == true && Matcher.reject(it, b) == null }) grace else 60_000L) { slow.awaitAll() }
-        val all = near + slow.flatMap { j -> if (j.isCompleted) j.await() else { j.cancel(); emptyList() } }
-        val ask = all.filter { it.kind == Copy.Kind.TORRENT && it.hash != null }.map { it.hash!! }
-        val cached = if (ask.isEmpty()) emptySet() else runCatching { torbox.cachedHashes(ask) }.getOrDefault(emptySet())
-        val copies = Matcher.rank(all.map { if (it.kind == Copy.Kind.TORRENT) it.copy(ready = it.hash in cached) else it }, b)
-        val asked = searchers.map { it.name } + index.map { it.name }
-        val others = copies.count { it.copy.kind != Copy.Kind.LIBRARY }
-        Found(copies, main + side, when {
-            copies.any { it.reason == null } -> null
-            main.isNotEmpty() -> main.first()
-            others > 0 -> "Found $others results, but none look like this book. Check them under Copies."
-            asked.isNotEmpty() -> "${asked.joinToString(" and ")} found nothing for this book."
-            hasKey() -> "It isn't in your TorBox account, and nothing is set up to search for new books. Add an audiobook addon in Settings, or open a magnet link for it."
-            else -> "Nothing is set up to find this book yet. Add an audiobook addon or your TorBox key in Settings, or try a free classic."
-        })
+        gather(places) { got, main, side, waiting ->
+            val copies = Matcher.rank(got, b); val asked = searchers.map { it.name } + index.map { it.name }
+            val others = copies.filter { it.copy.kind != Copy.Kind.LIBRARY }; val near = others.filter { Matcher.work(it.copy, b) == null }
+            send(Found(copies, main + side, when {
+                copies.any { it.reason == null } -> null
+                near.isNotEmpty() -> "Only another version was found: ${near.first().reason!!.replaceFirstChar { it.lowercase() }}. See Copies."
+                main.isNotEmpty() -> main.first()
+                others.isNotEmpty() -> "Found ${others.size} results, but none look like this book. Check them under Copies."
+                asked.isNotEmpty() -> "${asked.joinToString(" and ")} found nothing for this book."
+                hasKey() -> "It isn't in your TorBox account, and nothing is set up to search for new books. Add an audiobook addon in Settings, or open a magnet link for it."
+                else -> "Nothing is set up to find this book yet. Add an audiobook addon or your TorBox key in Settings, or try a free classic."
+            }, waiting))
+        }
+    }
+
+    val canLook get() = hasKey() || addons().isNotEmpty()
+
+    /** What the listener's places have for [text] exactly as typed: for editions no shop lists. */
+    fun look(text: String): Flow<Look> = channelFlow {
+        val q = Matcher.tidy(text); val w = Matcher.words(text)
+        val places = buildList {
+            if (hasKey()) add(Place({ "Your TorBox" }, false, 20_000) { library().filter { c -> val h = Matcher.words(c.title); w.all { x -> h.any { it.startsWith(x) } } } })
+            addons().forEach { a -> add(Place({ a.name }, true, 60_000) { a.search(q) }) }
+            if (hasKey()) indexers().forEach { t -> add(Place({ t.name }, true, 40_000) { cached(t.search(q)) }) }
+        }
+        gather(places) { got, main, side, waiting -> send(Look(got.distinctBy { it.key }.withIndex().sortedWith(compareBy({ if (it.value.kind == Copy.Kind.LIBRARY) 0 else 1 }, { if (it.value.ready == true) 0 else 1 }, { it.index })).map { it.value }, main + side, waiting)) }
     }
 
     data class Opened(val tracks: List<Track>, val text: Track?)
@@ -355,6 +465,23 @@ class BookFinder(
 
     /** The link to play [t] from right now. */
     suspend fun link(t: Track): String = if (!t.where.startsWith("torbox:")) t.where else t.where.split(':').let { torbox.fileUrl(it[1], it[2].toLong(), it[3].toInt()) }
+}
+
+/** A book made from a listing no shop has, with what's known about the same work in another edition. */
+object Listing {
+    fun book(c: Copy, known: List<Book>): Book {
+        val e = Edition.of(c.name); val same = known.filter { Matcher.work(c, it) == null }
+        same.firstOrNull { it.edition.dramatised == e.dramatised && it.edition.part == e.part && (e.dramatised || !it.abridged) }?.let { return it }
+        val id = "own:" + (c.hash ?: Integer.toHexString(c.key.hashCode()))
+        val kin = same.filter { it.edition.dramatised == e.dramatised }.distinctBy { it.edition.part }; val base = kin.firstOrNull() ?: same.firstOrNull()
+        val tag = e.label?.let { " (${it.replace(" · ", ", ")})" }.orEmpty()
+        if (base != null) return base.copy(id = id, title = Matcher.short(base) + tag, subtitle = null, narrators = if (e.dramatised) listOf("a full cast") else emptyList(), rating = null, ratings = 0, archive = null, textUrl = null,
+            // Every part in one: as long as all of them together.
+            minutes = kin.takeIf { e.part == null && e.dramatised && it.isNotEmpty() && it.size == it.first().edition.of }?.sumOf { it.minutes } ?: 0, cover = base.cover ?: c.cover, coverSmall = base.coverSmall ?: c.cover)
+        val plain = c.name.replace(Regex("[\\[({][^\\])}]*[\\])}]"), " ").replace(Regex("(?i)\\b(unabridged|m4b|mp3|m4a|flac|\\d{2,3} ?kbps|\\d+ of \\d+)\\b"), " ").replace(Regex("[._]+"), " ").replace(Regex("\\s+"), " ").trim(' ', '-', '–', ',')
+        val parts = plain.split(Regex(" [-–—] ")).map { it.trim() }.filter { it.isNotEmpty() }
+        return Book(id, (parts.firstOrNull() ?: c.name).take(90) + tag, authors = parts.drop(1).take(1), cover = c.cover, coverSmall = c.cover)
+    }
 }
 
 /**

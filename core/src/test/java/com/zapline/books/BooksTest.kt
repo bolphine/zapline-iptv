@@ -85,7 +85,7 @@ class BooksTest {
     @Test fun asksInWordsEverySiteMatches() {
         fun b(t: String, a: String) = Book("x", t, authors = listOf(a))
         assertEquals(listOf("project hail mary weir", "project hail mary"), Matcher.queries(b("Project Hail Mary: A Novel", "Andy Weir")))
-        assertEquals(listOf("harry potter and the philosopher's stone rowling", "harry potter and the philosopher's stone", "harry potter and the stone rowling"), Matcher.queries(b("Harry Potter and the Philosopher’s Stone (Full-Cast Edition)", "J.K. Rowling")))
+        assertEquals(listOf("harry potter and the philosopher's stone rowling", "harry potter and the philosopher's stone", "harry potter and the stone rowling"), Matcher.queries(b("Harry Potter and the Philosopher’s Stone (Unabridged)", "J.K. Rowling")))
         assertEquals("spider-man us&them jr".replace("&", " "), Matcher.queries(b("Spider-Man, Us & Them", "Jr"))[0])
         assertEquals("king", Matcher.surname("Martin Luther King Jr."))
         assertNull(Matcher.reject(c("Letter from Birmingham Jail - Martin Luther King"), Book("x", "Letter from Birmingham Jail", authors = listOf("Martin Luther King Jr."))))
@@ -127,7 +127,7 @@ class BooksTest {
         val s = MockWebServer(); s.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = MockResponse().setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS).setBody("{}") }
         val b = s.url("/").toString().trimEnd('/')
         val t = System.currentTimeMillis()
-        val r = runBlocking { BookFinder(TorBox({ "" }), { false }, { listOf(BookAddon("$b/manifest.json")) }, { emptyList() }, grace = 300).find(Book("librivox:x", "The Art of War", authors = listOf("Sun Tzu"), archive = "x")) }
+        val r = runBlocking { BookFinder(TorBox({ "" }), { false }, { listOf(BookAddon("$b/manifest.json")) }, { emptyList() }, grace = 300).first(Book("librivox:x", "The Art of War", authors = listOf("Sun Tzu"), archive = "x")) }
         assertEquals("x", r.best!!.ref); assertTrue(System.currentTimeMillis() - t < 2_500)
         s.shutdown()
     }
@@ -170,6 +170,90 @@ class BooksTest {
     @Test fun withATorBoxKeyTheAddonIsOnlyNeededToSearch() { val d = Bust(); bust(d, key = true) { f, _ ->
         assertEquals(listOf("torbox:torrents:9:4"), f.open(f.find(hail).best!!, hail).tracks.map { it.where })
         assertFalse(d.asked.any { "/stream/" in it })
+    } }
+
+    // ------------------------------------------------------------------------------------------ editions
+
+    private fun iron(t: String = "Iron Gold", id: String = t, by: String = "Pierce Brown", min: Int = 680, r: Int = 10, sub: String? = null) = Book(id, t, sub, authors = listOf(by), minutes = min, ratings = r, language = "english")
+    private val part1 = iron("Iron Gold (Part 1 of 2) (Dramatized Adaptation)"); private val part2 = iron("Iron Gold (Part 2 of 2) (Dramatized Adaptation)"); private val plain = iron(min = 1403)
+    private fun copy(t: String) = Copy(t, Copy.Kind.ADDON, "x", ready = true, ref = t)
+
+    @Test fun tellsEditionsApart() {
+        assertEquals(Edition(true, 1, 2), part1.edition); assertEquals("Dramatised · part 1 of 2", part1.edition.label); assertEquals("Iron Gold", part1.name); assertNull(plain.edition.label)
+        assertEquals(Edition(true, 1, 5), Edition.of("The.Way.of.Kings.1.of.5.Dramatized.Adaptation")); assertEquals(Edition(true), Edition.of("Iron Gold Parts 1-2 [GraphicAudio]")); assertEquals(Edition(true), Edition.of("Iron Gold [Graphic Audio] 1-2 of 2"))
+        assertEquals(Edition(true, 2), Edition.of("Iron Gold Part 2 (Dramatised)")); assertEquals(Edition(), Edition.of("Morning Star - Red Rising Book 3 of 6")); assertEquals(Edition(), Edition.of("Henry IV Part 1"))
+        assertTrue(Book("x", "Good Omens", "The BBC Radio 4 dramatisation").edition.dramatised); assertEquals(Edition(), Edition.of("03 of 40"))
+    }
+
+    /** The dramatised parts used to vanish as "duplicates" of the plain reading. */
+    @Test fun searchKeepsEveryEdition() {
+        val other = iron("Red Rising", r = 99); val fromApple = listOf(iron("Iron Gold (1 of 2) [Dramatized Adaptation]", "apple:1"), iron("Dark Age (1 of 3) [Dramatized Adaptation]", "apple:2"), iron("Goldilocks", "apple:3", "Someone"))
+        assertEquals(listOf(plain, part1, part2, other), Shop.merge("iron gold", listOf(part2, plain, other, part1), fromApple))
+        assertEquals(listOf(part1, part2, plain, other), Shop.merge("Iron Gold dramatized", listOf(part2, plain, other, part1)))
+        assertEquals(listOf(plain, part1, part2, other), Shop.merge("iron gold pierce brown", listOf(other, part2, part1, plain), fromApple))
+        // What the first shop doesn't have comes from the second.
+        assertEquals(listOf("The Way of Kings", "The Way of Kings (1 of 5) [Dramatized Adaptation]"), Shop.merge("way of kings", listOf(iron("The Way of Kings", by = "Brandon Sanderson")), listOf(iron("The Way of Kings (1 of 5) [Dramatized Adaptation]", by = "Brandon Sanderson"))).map { it.title })
+    }
+
+    @Test fun readsApplesNames() {
+        val b = Apple.parse(JSONObject("""{"collectionId":1768107473,"artistName":"Pierce Brown","collectionName":"Iron Gold (1 of 2) [Dramatized Adaptation] : Red Rising Saga 4 (Red Rising)","artworkUrl100":"https://a/100x100bb.jpg","releaseDate":"2024-11-21T08:00:00Z"}"""))!!
+        assertEquals("Iron Gold (1 of 2) [Dramatized Adaptation]", b.title); assertEquals("Red Rising Saga 4 (Red Rising)", b.subtitle); assertEquals(part1.editionKey, b.editionKey); assertEquals("https://a/600x600bb.jpg", b.cover)
+        val d = Apple.parse(JSONObject("""{"collectionId":2,"artistName":"Pierce Brown","collectionName":"Dark Age (Red Rising) (Unabridged)"}"""))!!; assertEquals("Dark Age", d.title); assertEquals("Red Rising", d.subtitle)
+    }
+
+    @Test fun onlyTheEditionAskedForIsPlayed() {
+        val l = listOf("Iron Gold - Pierce Brown M4B", "Iron Gold (Part 2 of 2) (Dramatized Adaptation) - Pierce Brown", "Iron Gold (Part 1 of 2) (Dramatized Adaptation) - Pierce Brown", "Iron Gold [GraphicAudio] - Pierce Brown", "Red Rising - Pierce Brown").map(::copy)
+        fun best(b: Book) = Matcher.rank(l, b).filter { it.reason == null }.map { l.indexOf(it.copy) }
+        assertEquals(listOf(0), best(plain)); assertEquals(listOf(2, 3), best(part1)); assertEquals(listOf(1, 3), best(part2))
+        assertEquals("Not the dramatised version", Matcher.reject(l[0], part1)); assertEquals("The dramatised version", Matcher.reject(l[3], plain)); assertEquals("Part 2, not part 1", Matcher.reject(l[1], part1))
+        assertTrue(Matcher.queries(part1).containsAll(listOf("iron gold brown", "iron gold dramatized", "iron gold graphic audio")))
+        // A set of both parts, opened as part 2, plays part 2.
+        fun e(vararg p: String) = p.mapIndexed { i, s -> Matcher.Entry(i, s, 100) }
+        assertEquals(listOf(2, 3), Matcher.pick(e("Iron Gold/Iron Gold 1 of 2/01.mp3", "Iron Gold/Iron Gold 1 of 2/02.mp3", "Iron Gold/Iron Gold 2 of 2/01.mp3", "Iron Gold/Iron Gold 2 of 2/02.mp3"), part2).map { it.id })
+        assertEquals(2, Matcher.pick(e("IG/01 of 02.mp3", "IG/02 of 02.mp3"), iron("Iron Gold [Dramatized Adaptation]")).size)
+    }
+
+    @Test fun titlesWithAColonKeepTheirOwnWords() {
+        assertEquals("The Return of the King", Matcher.short(Book("x", "The Lord of the Rings: The Return of the King", series = listOf(Series("s", "The Lord of the Rings", "3")))))
+        assertEquals("BBC Radio Drama Collection", Matcher.short(Book("x", "Terry Pratchett: BBC Radio Drama Collection", authors = listOf("Terry Pratchett"))))
+        assertEquals("Dune", Matcher.short(Book("x", "Dune: Book One in the Dune Chronicles", series = listOf(Series("s", "Dune", "1"))))); assertEquals("Atomic Habits", Matcher.short(Book("x", "Atomic Habits: An Easy & Proven Way")))
+    }
+
+    @Test fun aListingNoShopHasBecomesABook() {
+        val whole = Listing.book(copy("Iron Gold (Dramatized Adaptation) [GraphicAudio] - Pierce Brown").copy(hash = "a".repeat(40)), listOf(plain.copy(cover = "c"), part1, part2))
+        assertEquals("Iron Gold (Dramatised)", whole.title); assertEquals(listOf("Pierce Brown"), whole.authors); assertEquals(1360, whole.minutes); assertTrue(whole.id.startsWith("own:")); assertNull(Matcher.reject(copy("Iron Gold (Dramatized Adaptation) [GraphicAudio] - Pierce Brown"), whole))
+        // The very edition a shop lists is that book, with its length and chapters.
+        assertEquals(part2, Listing.book(copy("Iron Gold (Part 2 of 2) (Dramatized Adaptation) - Pierce Brown"), listOf(plain, part1, part2)))
+        val odd = Listing.book(copy("Some Fan Drama - Jane Doe [MP3] [64 Kbps]").copy(cover = "http://c"), listOf(plain)); assertEquals("Some Fan Drama", odd.title); assertEquals(listOf("Jane Doe"), odd.authors); assertEquals("http://c", odd.cover)
+    }
+
+    /** Answers show as they come, playing starts with the first good one, and the same question isn't sent twice. */
+    @Test fun answersArriveAsTheyCome() {
+        val hits = java.util.concurrent.atomic.AtomicInteger(); val s = MockWebServer()
+        s.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { val p = request.path!!; return when {
+            p.endsWith("manifest.json") -> MockResponse().setBody("""{"name":"${if ("/slow" in p) "Slow" else "Quick"}","catalogs":[{"type":"audiobook","id":"s","extra":[{"name":"search"}]}]}""")
+            p.startsWith("/slow/catalog") -> MockResponse().setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS).setBody("""{"metas":[]}""")
+            p.startsWith("/quick/catalog") -> { hits.incrementAndGet(); MockResponse().setHeadersDelay(200, java.util.concurrent.TimeUnit.MILLISECONDS).setBody("""{"metas":[{"id":"x:1","type":"audiobook","name":"Iron Gold (Part 1 of 2) (Dramatized Adaptation) - Pierce Brown","description":"⚡ Instant","poster":"http://p/1.jpg"},{"id":"x:2","type":"audiobook","name":"Iron Gold - Pierce Brown","description":"⚡ Instant"}]}""") }
+            else -> MockResponse().setBody("""{"response":{"docs":[]}}""") } } }
+        val b = s.url("/").toString().trimEnd('/')
+        val f = BookFinder(TorBox({ "" }), { false }, listOf(BookAddon("$b/quick/manifest.json"), BookAddon("$b/slow/manifest.json")).let { l -> { l } }, { emptyList() }, LibriVox(archive = "$b/ia", librivox = b))
+        runBlocking {
+            val t = System.currentTimeMillis()
+            val a = f.first(part1); assertTrue(System.currentTimeMillis() - t < 2_000); assertTrue("Part 1" in a.best!!.title); assertEquals("http://p/1.jpg", a.best!!.cover)
+            val n = hits.get(); assertTrue(f.first(part1).best != null); assertEquals(n, hits.get())
+            val steps = ArrayList<Look>(); f.look("Iron Gold!").collect { steps += it }
+            assertEquals(2, steps.last().copies.size); assertTrue(steps.last().waiting.isEmpty()); assertTrue(steps.any { it.copies.size == 2 && it.waiting == listOf("Slow") })
+        }
+        s.shutdown()
+    }
+
+    /** The real shops, with the book this was built for. */
+    @Test fun ironGoldForReal() { assumeTrue(System.getenv("ZAPLINE_LIVE") == "1"); runBlocking {
+        val a = Audible(region = "co.uk"); val l = Shop.merge("iron gold", a.search("iron gold", 40)); val by = l.filter { "Pierce Brown" in it.authors }
+        assertEquals(listOf(null, "Dramatised · part 1 of 2", "Dramatised · part 2 of 2"), l.take(3).map { it.edition.label }); assertTrue(by.size >= 4)
+        assertTrue(a.recall("iron go").any { it.edition.part == 1 })
+        val k = runCatching { Apple().search("way of kings dramatized", "co.uk") }.getOrNull() ?: return@runBlocking
+        assertEquals(5, Shop.merge("way of kings", a.search("way of kings", 40), k).count { it.edition.dramatised && it.name == "The Way of Kings" })
     } }
 
     // ------------------------------------------------------------------------------------------ who's that?

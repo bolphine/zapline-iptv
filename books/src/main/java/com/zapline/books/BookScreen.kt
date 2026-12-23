@@ -58,7 +58,8 @@ fun BookScreen(vm: BooksVm, p: PageState, onPlayer: () -> Unit) {
             item(key = "top") {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Cover(b, Modifier.fillMaxWidth(0.62f).shadow(28.dp, RoundedCornerShape(22.dp)), 22.dp, big = true)
-                    Text(b.title, Modifier.padding(top = 22.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                    Text(b.name, Modifier.padding(top = 22.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                    b.edition.label?.let { Tag(it, Modifier.padding(top = 8.dp)) }
                     b.mainSeries?.let { x -> Text(x.name + (x.number?.let { " · Book $it" } ?: ""), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).clickable { vm.page.value = null; vm.open(ListOf(x.name, "series", x.id)) }.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall, color = Ink.Lamp, textAlign = TextAlign.Center) }
                     Text(buildString { append(b.author) }, Modifier.padding(top = 4.dp).clickable(enabled = !b.id.contains(':')) { b.authors.firstOrNull()?.let { a -> vm.page.value = null; vm.open(ListOf(a, "author", a)) } }.padding(4.dp), style = MaterialTheme.typography.titleSmall, color = Color.White, textAlign = TextAlign.Center)
                     if (b.narrators.isNotEmpty()) Text("Read by ${b.narrators.take(3).joinToString(", ")}", Modifier.clickable(enabled = !b.id.contains(':')) { b.narrators.first().let { a -> vm.page.value = null; vm.open(ListOf(a, "narrator", a)) } }.padding(2.dp), style = MaterialTheme.typography.bodySmall, color = Color(0xB3FFFFFF), textAlign = TextAlign.Center)
@@ -89,6 +90,7 @@ fun BookScreen(vm: BooksVm, p: PageState, onPlayer: () -> Unit) {
             }
             b.summary?.let { t -> item(key = "about") { Text(t, Modifier.padding(horizontal = 20.dp, vertical = 14.dp).clickable { more = !more }, style = MaterialTheme.typography.bodyMedium, color = Color(0xD9FFFFFF), maxLines = if (more) 200 else 6, overflow = TextOverflow.Ellipsis) } }
             if (s != null && s.bookmarks.isNotEmpty()) { item(key = "bmh") { Head("Bookmarks") }; items(s.bookmarks, key = { "bm${it.made}" }) { m -> MarkLine(s, m, { vm.g.deck.play(b, m.atMs); onPlayer() }) { vm.g.shelf.update(b.id) { x -> x.copy(bookmarks = x.bookmarks - m) }; vm.g.deck.refresh() } } }
+            if (p.editions.isNotEmpty()) item(key = "editions") { Head("Other versions"); LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(p.editions, key = { it.id }) { x -> BookTile(x, width = 124.dp, note = if (x.edition.label == null) x.narrators.firstOrNull()?.let { "Read by $it" } else null) { vm.open(x) } } } }
             if (p.series.size > 1) item(key = "series") { Head("In ${b.mainSeries?.name ?: "this series"}", onMore = { b.mainSeries?.let { x -> vm.page.value = null; vm.open(ListOf(x.name, "series", x.id)) } }); LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(p.series, key = { it.id }) { x -> BookTile(x, width = 124.dp) { vm.open(x) } } } }
             if (p.similar.isNotEmpty()) item(key = "similar") { Head("Listeners also liked"); LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(p.similar, key = { it.id }) { x -> BookTile(x, width = 124.dp) { vm.open(x) } } } }
         }
@@ -105,12 +107,12 @@ private fun CopyLine(p: PageState, s: Shelved?, live: String?, onClick: () -> Un
         val (t, c) = when {
             live != null -> live to Ink.Soft
             s != null && s.tracks.isNotEmpty() -> "${s.tracks.size.let { if (it == 1) "One file" else "$it parts" }} · ${s.copyName.orEmpty()}" to Color(0xB3FFFFFF)
-            p.finding -> "Looking for a copy…" to Color(0xB3FFFFFF)
-            best != null -> (if (best.ready == true) "Ready · " else "Needs fetching first · ") + listOfNotNull(best.origin, best.format, Source.sizeLabel(best.size)).joinToString(" · ") to if (best.ready == true) Ink.Lamp else Ink.Soft
+            best != null && (best.ready == true || !p.finding) -> (if (best.ready == true) "Ready · " else "Needs fetching first · ") + listOfNotNull(best.origin, best.format, Source.sizeLabel(best.size)).joinToString(" · ") to if (best.ready == true) Ink.Lamp else Ink.Soft
+            p.finding -> (p.found?.waiting?.firstOrNull()?.let { "Asking $it…" } ?: "Looking for a copy…") to Color(0xB3FFFFFF)
             p.found != null -> (p.found.problem ?: "No copy found yet") to Ink.Warn
             else -> "" to Ink.Soft
         }
-        if (p.finding && live == null && s?.tracks.isNullOrEmpty()) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(13.dp), color = Ink.Lamp, strokeWidth = 2.dp)
+        if (p.finding && best?.ready != true && live == null && s?.tracks.isNullOrEmpty()) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(13.dp), color = Ink.Lamp, strokeWidth = 2.dp)
         Text(t, style = MaterialTheme.typography.bodySmall, color = c, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
@@ -138,12 +140,13 @@ private fun CopiesSheet(vm: BooksVm, p: PageState, s: Shelved?, onClose: () -> U
     var hidden by remember { mutableStateOf(false) }; var link by remember { mutableStateOf("") }; var wrong by remember { mutableStateOf<String?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) { Text("Copies", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall); Icon(Icons.Default.Refresh, "Look again", Modifier.clip(CircleShape).clickable { vm.findCopies(p.book, true) }.padding(10.dp), tint = Ink.Soft) }
     val f = p.found
-    if (p.finding) Busy()
+    if (p.finding && f?.copies.isNullOrEmpty()) Busy()
     else if (f == null) Note("Press the arrow to look for other copies.")
     else {
         val ok = f.copies.filter { it.reason == null }; val no = f.copies.filter { it.reason != null }
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
-            if (ok.isEmpty()) item { Text(f.problem ?: "Nothing usable was found.", Modifier.padding(vertical = 14.dp), color = Ink.Soft) }
+            if (p.finding) item { Note(f.waiting.firstOrNull()?.let { "Still asking $it…" } ?: "Still looking…", Modifier.padding(vertical = 6.dp)) }
+            if (ok.isEmpty() && !p.finding) item { Text(f.problem ?: "Nothing usable was found.", Modifier.padding(vertical = 14.dp), color = Ink.Soft) }
             items(ok, key = { it.copy.key }) { r -> val c = r.copy
                 Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (c.key == s?.copyKey) Ink.LampDim else Ink.High).clickable { onPick(c) }.padding(14.dp)) {
                     Text((if (c.ready == true) "Ready" else if (c.seeders >= 0) "Needs fetching · ${c.seeders} seeds" else "Needs fetching") + (if (c.key == s?.copyKey) " · playing this one" else ""), style = MaterialTheme.typography.labelLarge, color = if (c.ready == true) Ink.Lamp else Ink.Soft)
@@ -155,6 +158,13 @@ private fun CopiesSheet(vm: BooksVm, p: PageState, s: Shelved?, onClose: () -> U
             if (hidden) items(no, key = { "x" + it.copy.key }) { r -> Column(Modifier.fillMaxWidth().clickable { onPick(r.copy) }.padding(12.dp)) { Text(r.copy.title, style = MaterialTheme.typography.bodySmall, color = Ink.Soft, maxLines = 2, overflow = TextOverflow.Ellipsis); Note(r.reason!!, warn = true) } }
             items(f.notes.filter { it != f.problem }) { Note(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         }
+    }
+    if (vm.g.finder.canLook) {
+        val look by vm.typed.collectAsState(); var words by remember { mutableStateOf("") }
+        DisposableEffect(Unit) { onDispose { vm.lookFor("") } }
+        Text("Search your sources yourself", Modifier.padding(top = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) { Entry(words, { words = it }, Matcher.tidy(p.book.name) + " …", Modifier.weight(1f), search = true) { vm.lookFor(words) }; Text("Search", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(16.dp)).background(Ink.High).clickable { vm.lookFor(words.ifBlank { p.book.name }) }.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.labelLarge, color = Ink.Lamp) }
+        look?.let { l -> LazyColumn(Modifier.heightIn(max = 260.dp)) { if (l.waiting.isNotEmpty()) item { Note("Asking ${l.waiting.first()}…", Modifier.padding(vertical = 8.dp)) } else if (l.copies.isEmpty()) item { Note(l.notes.firstOrNull() ?: "Nothing found for those words.", Modifier.padding(vertical = 8.dp), warn = true) }; items(l.copies, key = { it.key }) { c -> CopyRow(c) { onPick(c) } } } }
     }
     Text("Have a magnet link for this book?", Modifier.padding(top = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall)
     Row(verticalAlignment = Alignment.CenterVertically) { Entry(link, { link = it; wrong = null }, "magnet:?xt=…", Modifier.weight(1f)); Text("Use it", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(16.dp)).background(Ink.High).clickable { wrong = vm.useLink(p.book, link); if (wrong == null) onLink() }.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.labelLarge, color = Ink.Lamp) }

@@ -98,18 +98,25 @@ object Web {
 class Audible(private val http: OkHttpClient = Web.client, var region: String = "co.uk", private val baseOverride: String? = null) {
     private val base get() = baseOverride ?: "https://api.audible.$region/1.0/catalog"
     private val groups = "contributors,media,product_attrs,product_desc,product_extended_attrs,rating,series,category_ladders"
+    /** Enough for a list: half the size, so it's quicker. A book's own page fills in the rest. */
+    private val brief = "contributors,media,product_attrs,product_desc,rating,series"
     private val cache = ConcurrentHashMap<String, Pair<Long, List<Book>>>()
+    private val seen = ConcurrentHashMap<String, Book>()
+
+    /** Books met before that fit [text], to show while the shop is still being asked. */
+    fun recall(text: String, n: Int = 12): List<Book> = seen.values.filter { Shop.fits(it, text) }.sortedByDescending { it.ratings }.take(n)
 
     private suspend fun list(path: String, key: String = "products"): List<Book> {
         cache["$region$path"]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.let { return it.second }
         val l = JSONObject(Web.text("$base$path", http)).optJSONArray(key).objects().mapNotNull(::parse)
         if (l.isNotEmpty()) cache["$region$path"] = System.currentTimeMillis() to l
+        l.forEach { if (it.language == null || it.language == "english") seen[it.id] = it }
         return l
     }
 
-    private fun q(extra: String, n: Int, page: Int = 1) = "/products?$extra&num_results=$n&page=${page - 1}&response_groups=$groups&image_sizes=500,1024"
+    private fun q(extra: String, n: Int, page: Int = 1, g: String = groups) = "/products?$extra&num_results=$n&page=${page - 1}&response_groups=$g&image_sizes=500,1024"
 
-    suspend fun search(text: String, n: Int = 30, page: Int = 1) = list(q("keywords=${enc(text)}", n, page)).filter { it.minutes > 0 || it.upcoming() }.sortedBy { if (it.language == null || it.language == "english") 0 else 1 }
+    suspend fun search(text: String, n: Int = 30, page: Int = 1) = list(q("keywords=${enc(text)}", n, page, brief)).filter { it.minutes > 0 || it.upcoming() }.sortedBy { if (it.language == null || it.language == "english") 0 else 1 }
     suspend fun byTitle(title: String, author: String?) = list(q("title=${enc(title)}" + (author?.let { "&author=${enc(it)}" } ?: ""), 10))
     suspend fun byAuthor(name: String, page: Int = 1) = list(q("author=${enc(name)}&products_sort_by=BestSellers", 40, page))
     suspend fun byNarrator(name: String, page: Int = 1) = list(q("narrator=${enc(name)}&products_sort_by=BestSellers", 40, page))
@@ -120,14 +127,14 @@ class Audible(private val http: OkHttpClient = Web.client, var region: String = 
     /** Books people who liked [id] also liked. */
     suspend fun similar(id: String, n: Int = 20) = list("/products/$id/sims?num_results=$n&similarity_type=RawSimilarities&response_groups=$groups&image_sizes=500,1024", "similar_products")
 
-    /** Every book of a series, in order. */
-    suspend fun series(id: String): List<Book> {
+    /** Every book of a series, in order: the plain readings, or the dramatised ones part by part. */
+    suspend fun series(id: String, dramatised: Boolean = false): List<Book> {
         val kids = JSONObject(Web.text("$base/products/$id?response_groups=relationships", http)).getJSONObject("product").optJSONArray("relationships").objects()
             .filter { it.optString("relationship_to_product") == "child" }.map { it.optString("asin") to it.optString("sequence") }.distinctBy { it.first }.take(100)
         val books = kids.chunked(40).flatMap { c -> list("/products?asins=${c.joinToString(",") { it.first }}&num_results=50&response_groups=$groups&image_sizes=500,1024") }
         fun num(b: Book) = b.series.firstOrNull { it.id == id }?.number?.let { Regex("\\d+(\\.\\d+)?").find(it)?.value?.toDoubleOrNull() }
         // The same book can be listed several times (reissues, other narrators): keep the most rated of each number.
-        return books.filter { !it.abridged }.groupBy { num(it) ?: it.title }.values.map { l -> l.maxByOrNull { it.ratings }!! }.sortedWith(compareBy({ num(it) ?: 999.0 }, { it.released }))
+        return books.filter { !it.abridged }.let { l -> l.filter { it.edition.dramatised == dramatised }.ifEmpty { l } }.groupBy { (num(it) ?: it.title) to it.edition.part }.values.map { l -> l.maxByOrNull { it.ratings }!! }.sortedWith(compareBy({ num(it) ?: 999.0 }, { it.edition.part ?: 0 }, { it.released }))
     }
 
     companion object {

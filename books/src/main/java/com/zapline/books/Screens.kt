@@ -143,14 +143,15 @@ private fun Week(vm: BooksVm, tick: Int) {
 }
 
 @Composable
-fun BookTile(b: Book, number: Int? = null, width: androidx.compose.ui.unit.Dp = 138.dp, onClick: () -> Unit) {
+fun BookTile(b: Book, number: Int? = null, width: androidx.compose.ui.unit.Dp = 138.dp, note: String? = null, onClick: () -> Unit) {
     Column(Modifier.width(width).clickable(onClick = onClick)) {
         Box {
             Cover(b, Modifier.fillMaxWidth(), 16.dp)
             if (number != null) Text("$number", Modifier.align(Alignment.BottomStart).padding(8.dp).clip(CircleShape).background(Color(0xE60E1416)).padding(horizontal = 10.dp, vertical = 3.dp), style = MaterialTheme.typography.titleLarge, color = Ink.Lamp)
         }
-        Text(b.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(b.author, style = MaterialTheme.typography.bodySmall, color = Ink.Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val e = b.edition.label
+        Text(b.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(e ?: note ?: b.author, style = MaterialTheme.typography.bodySmall, color = if (e != null) Ink.Lamp else Ink.Soft, maxLines = if (e != null || note != null) 2 else 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -179,7 +180,17 @@ fun SearchScreen(vm: BooksVm) {
                 if (q.isNotEmpty()) Icon(Icons.Default.Close, "Clear search", Modifier.padding(start = 4.dp).clip(CircleShape).clickable { q = ""; vm.find("") }.padding(10.dp), tint = Ink.Soft)
             }
         }
-        val books = st.books
+        val books = st.books; val looking = vm.g.finder.canLook && q.trim().length > 3
+        if (q.isNotBlank()) item(key = "tabs") { LazyRow(Modifier.padding(top = 12.dp, bottom = 4.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { Pick("All", st.tab == "All") { vm.tab("All") } }; item { Pick("Dramatised", st.tab == "Dramatised") { vm.tab("Dramatised") } }
+            if (looking) item { Pick("Your sources" + (st.mine?.copies?.size?.takeIf { it > 0 }?.let { " · $it" } ?: ""), st.tab == "Your sources") { vm.tab("Your sources") } }
+        } }
+        fun mine(l: List<Copy>, most: Int) {
+            if (l.isEmpty() && st.mine?.waiting.isNullOrEmpty()) return
+            item(key = "minehead") { Head("In your sources", onMore = if (l.size > most) ({ vm.tab("Your sources") }) else null) }
+            items(l.take(most), key = { "c" + it.key }) { c -> CopyRow(c) { vm.take(c) } }
+            st.mine?.waiting?.firstOrNull()?.let { w -> item(key = "minewait") { Note("Asking $w…", Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) } }
+        }
         when {
             q.isBlank() -> item(key = "blank") {
                 val recent = vm.g.settings.recent
@@ -190,23 +201,58 @@ fun SearchScreen(vm: BooksVm) {
                     (Audible.genres[vm.g.settings.region] ?: Audible.genres.getValue("co.uk")).filter { it.second.isNotEmpty() }.forEach { (n, id) -> Pick(n) { vm.open(ListOf(n, "genre", id)) } }
                 }
             }
-            books == null || st.loading && books.isEmpty() -> item { Busy() }
-            st.failed -> item { Empty("Couldn't search right now", "Check your connection.", "Try again") { vm.find(q, true) } }
+            st.tab == "Your sources" && looking -> {
+                val m = st.mine
+                if (m == null) item { Busy() }
+                else {
+                    m.waiting.firstOrNull()?.let { w -> item(key = "wait") { Note("Asking $w…", Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) } }
+                    items(m.copies, key = { "c" + it.key }) { c -> CopyRow(c) { vm.take(c) } }
+                    if (m.copies.isEmpty() && m.waiting.isEmpty()) item { Empty("Nothing in your sources for “${q.trim()}”", m.notes.firstOrNull() ?: "Try fewer words, or just the title.") }
+                }
+            }
+            st.tab == "Dramatised" -> {
+                val d = st.drama
+                if (d == null) item { Busy() }
+                else { items(d, key = { it.id }) { b -> BookLine(b) { vm.open(b) } }; if (d.isEmpty()) item { Empty("No dramatised version in the shops", "Your sources may still have one.") } }
+                mine(st.mine?.copies.orEmpty().filter { Edition.of(it.name).dramatised }, 12)
+            }
+            books == null && !st.failed -> item { Busy() }
+            st.failed && books.isNullOrEmpty() -> item { Empty("Couldn't search right now", "Check your connection.", "Try again") { vm.find(q, true) } }
             else -> {
-                if (books.isEmpty() && st.free.isEmpty() && !st.loading) item { Empty("Nothing found for “$q”") }
-                items(books, key = { it.id }) { b -> BookLine(b) { vm.open(b) } }
+                val l = books.orEmpty()
+                if (l.isEmpty() && st.free.isEmpty() && st.mine?.copies.isNullOrEmpty() && !st.loading) item { Empty("The shops don't list “${q.trim()}”", if (looking) "Your sources are searched too, under the tab above." else null) }
+                items(l.take(6), key = { it.id }) { b -> BookLine(b) { vm.open(b) } }
+                mine(st.mine?.copies.orEmpty(), 4)
+                if (l.size > 6) { item(key = "morehead") { Head("More books") }; items(l.drop(6), key = { it.id }) { b -> BookLine(b) { vm.open(b) } } }
                 if (st.free.isNotEmpty()) { item(key = "freehead") { Head("Free recordings") }; items(st.free, key = { it.id }) { b -> BookLine(b) { vm.open(b) } } }
             }
         }
     }
 }
 
+/** One thing the listener's own places have, as they name it. */
+@Composable
+fun CopyRow(c: Copy, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Cover(Book(c.key, c.name, cover = c.cover, coverSmall = c.cover), Modifier.size(56.dp), 10.dp)
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(c.name, style = MaterialTheme.typography.titleSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Edition.of(c.name).label?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Ink.Lamp, maxLines = 1) }
+            Text(listOfNotNull(if (c.ready == true) "Ready" else "Needs fetching", c.format, com.zapline.iptv.stream.Source.sizeLabel(c.size), c.origin).joinToString("  ·  "), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = Ink.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun Tag(text: String, modifier: Modifier = Modifier) = Text(text, modifier.clip(RoundedCornerShape(10.dp)).background(Ink.LampDim).padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge, color = Ink.Lamp)
+
 @Composable
 fun BookLine(b: Book, note: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Cover(b, Modifier.size(72.dp), 12.dp)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(b.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            b.edition.label?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Ink.Lamp, maxLines = 1) }
             Text(b.author + (b.narrators.firstOrNull()?.let { " · read by $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = Ink.Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(note ?: listOfNotNull(b.mainSeries?.let { s -> s.name + (s.number?.let { " $it" } ?: "") }, b.length.ifEmpty { null }, b.rating?.let { "★ %.1f".format(it) }).joinToString("  ·  "), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = Ink.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

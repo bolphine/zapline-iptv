@@ -16,9 +16,10 @@ data class Row(val title: String, val books: List<Book>, val numbered: Boolean =
 data class ListOf(val title: String, val kind: String, val id: String)
 data class ListPage(val of: ListOf, val books: List<Book> = emptyList(), val loading: Boolean = true, val end: Boolean = false, val sort: String = "BestSellers", val failed: Boolean = false, val next: Int = 1)
 
-data class SearchState(val q: String = "", val loading: Boolean = false, val books: List<Book>? = null, val free: List<Book> = emptyList(), val failed: Boolean = false)
+/** [drama]: dramatised versions, asked for by its own tab. [mine]: what the listener's own places have, whatever the shops say. */
+data class SearchState(val q: String = "", val loading: Boolean = false, val books: List<Book>? = null, val free: List<Book> = emptyList(), val failed: Boolean = false, val tab: String = "All", val drama: List<Book>? = null, val mine: Look? = null)
 
-data class PageState(val book: Book, val series: List<Book> = emptyList(), val similar: List<Book> = emptyList(), val found: Found? = null, val finding: Boolean = false, val status: String? = null)
+data class PageState(val book: Book, val series: List<Book> = emptyList(), val similar: List<Book> = emptyList(), val found: Found? = null, val finding: Boolean = false, val status: String? = null, val editions: List<Book> = emptyList(), val chosen: Copy? = null)
 
 /** A magnet link or something in the TorBox account, waiting to be matched to a book. */
 data class Incoming(val copy: Copy, val name: String, val guesses: List<Book>? = null, val status: String? = null)
@@ -65,27 +66,47 @@ class BooksVm(app: Application) : AndroidViewModel(app) {
         home.value = rows
         homeState.value = if (rows.isEmpty()) "failed" else "ready"
     }
-    private suspend fun row(t: String, numbered: Boolean = false, more: ListOf? = null, f: suspend () -> List<Book>) = runCatching { f() }.getOrNull()?.let(::clean)?.takeIf { it.size > 2 }?.let { Row(t, it, numbered, more) }
+    private suspend fun row(t: String, numbered: Boolean = false, more: ListOf? = null, f: suspend () -> List<Book>) = runCatching { f() }.getOrNull()?.let { clean(it, true) }?.takeIf { it.size > 2 }?.let { Row(t, it, numbered, more) }
     /** One of each book, in the listener's language, and already out. */
-    private fun clean(l: List<Book>) = l.filter { (it.language == null || it.language == "english") && it.minutes > 20 && !it.upcoming() }.distinctBy { Matcher.shortTitle(it.title).lowercase() + it.authors.firstOrNull() }
+    private fun clean(l: List<Book>, oneEach: Boolean = false) = l.filter { (it.language == null || it.language == "english") && it.minutes > 20 && !it.upcoming() }.distinctBy { if (oneEach) it.editionKey.substringBefore("|true").substringBefore("|false") else it.editionKey }
     private suspend fun shelfOf(id: String) = g.audible.browse(id, n = 50).filter { it.ratings >= 100 }.take(24)
     private fun recent(b: Book) = b.released != null && b.released!! > java.time.LocalDate.now().minusDays(150).toString()
     private suspend fun nextInSeries(l: List<Book>): List<Book>? = l.distinctBy { it.mainSeries?.id }.take(8).map { b -> viewModelScope.async { g.deck.nextInSeries(b) } }.awaitAll().filterNotNull().filter { n -> g.shelf.get(n.id)?.let { it.finished || it.started } != true }.takeIf { it.isNotEmpty() }
 
     // ------------------------------------------------------------------------------------------ search
 
+    /** Each shop's answer goes on screen as it arrives. Books met before are there before anyone has answered. */
     fun find(q: String, now: Boolean = false) {
-        searching?.cancel()
+        searching?.cancel(); dramas?.cancel()
         if (q.isBlank()) { search.value = SearchState(); return }
-        search.value = search.value.copy(q = q, loading = true, failed = false)
+        val t = q.trim(); val was = search.value
+        val known = Shop.merge(t, g.audible.recall(t))
+        search.value = SearchState(q, true, known.ifEmpty { was.books?.filter { Shop.fits(it, t) } }?.ifEmpty { null }, tab = was.tab)
         searching = viewModelScope.launch {
-            delay(if (now) 0 else 350)
-            val main = async { runCatching { g.audible.search(q.trim(), 50) } }
-            val free = async { runCatching { g.librivox.search(q.trim(), 12) } }
-            val m = main.await(); val f = free.await()
-            val out = clean(m.getOrDefault(emptyList())).let { l -> val w = q.trim().lowercase(); l.sortedBy { if (Matcher.shortTitle(it.title).lowercase() == w) 0 else 1 } }
-            search.value = SearchState(q, false, out, f.getOrDefault(emptyList()), failed = m.isFailure && f.isFailure)
-            if (out.isNotEmpty() && (now || q.length > 5)) { delay(1500); g.settings.recent = listOf(q.trim()) + g.settings.recent.filter { !q.startsWith(it, true) && !it.equals(q.trim(), true) } }
+            if (!now) delay(200)
+            var main: List<Book>? = null; var apple = emptyList<Book>(); var failed = false
+            fun show() { val m = main; if (m != null || apple.isNotEmpty()) search.value = search.value.copy(books = Shop.merge(t, m ?: known, apple), loading = m == null) else if (failed) search.value = search.value.copy(loading = false, failed = true) }
+            launch { val r = runCatching { g.audible.search(t, 40) }; if (r.isFailure) failed = true else main = r.getOrThrow().filter { (it.language == null || it.language == "english") && it.minutes > 20 && !it.upcoming() }; show()
+                if (main?.isNotEmpty() == true && (now || q.length > 5)) { delay(1500); g.settings.recent = listOf(t) + g.settings.recent.filter { !q.startsWith(it, true) && !it.equals(t, true) } } }
+            launch { runCatching { g.librivox.search(t, 12) }.getOrNull()?.let { f -> search.value = search.value.copy(free = f) } }
+            // These ask outside services that don't want a question per keystroke: once the typing stops.
+            launch { if (!now) delay(500); apple = runCatching { g.apple.search(t, g.settings.region) }.getOrDefault(emptyList()); show() }
+            if (g.finder.canLook && t.length > 3) launch { if (!now) delay(900); g.finder.look(t).collect { search.value = search.value.copy(mine = it) } }
+        }
+        if (was.tab == "Dramatised") dramas(if (now) 0 else 600)
+    }
+
+    private var dramas: Job? = null
+    fun tab(t: String) { search.value = search.value.copy(tab = t); if (t == "Dramatised" && search.value.drama == null) dramas(0) }
+    /** Dramatised versions of what was typed, from every shop, in the words each of them uses. */
+    private fun dramas(wait: Long) {
+        val t = Shop.wanted(search.value.q).joinToString(" "); if (t.isEmpty()) return
+        dramas?.cancel(); dramas = viewModelScope.launch {
+            delay(wait); val got = ArrayList<Book>()
+            fun add(l: List<Book>) { got += l; search.value = search.value.copy(drama = Shop.merge("$t dramatized", got.filter { it.edition.dramatised && Shop.fits(it, t) && !it.upcoming() }).distinctBy { it.editionKey }) }
+            val a = listOf("$t dramatized", "$t full cast", "$t dramatisation").map { x -> launch { add(runCatching { g.audible.search(x, 30) }.getOrDefault(emptyList())) } }
+            a.forEach { it.join() }
+            add(runCatching { g.apple.search("$t dramatized", g.settings.region) }.getOrDefault(emptyList()))
         }
     }
 
@@ -117,30 +138,67 @@ class BooksVm(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------------------------------ a book's page
 
-    fun open(b: Book) {
-        page.value = PageState(Graph.shelf.get(b.id)?.book ?: b)
+    /** [with]: a copy already picked for it, so there's nothing to look for. */
+    fun open(b: Book, with: Copy? = null) {
+        page.value = PageState(Graph.shelf.get(b.id)?.book ?: b, chosen = with)
         viewModelScope.launch {
-            val s = async { b.mainSeries?.let { runCatching { g.audible.series(it.id) }.getOrNull() }.orEmpty() }
+            val s = async { b.mainSeries?.let { runCatching { g.audible.series(it.id, b.edition.dramatised) }.getOrNull() }.orEmpty() }
+            val e = async { runCatching { editions(b) }.getOrDefault(emptyList()) }
+            // Lists carry only the outline of a book.
+            if (':' !in b.id && b.summary == null) launch { runCatching { g.audible.book(b.id) }.getOrNull()?.let { x -> if (page.value?.book?.id == b.id) page.value = page.value?.copy(book = x); g.shelf.get(b.id)?.let { s -> g.shelf.save(s.copy(book = x)) } } }
             val m = async { if (b.id.contains(':')) emptyList() else runCatching { clean(g.audible.similar(b.id)) }.getOrDefault(emptyList()) }
             val x = s.await(); if (page.value?.book?.id == b.id) page.value = page.value?.copy(series = x)
+            val z = e.await(); if (page.value?.book?.id == b.id) page.value = page.value?.copy(editions = z)
             val y = m.await(); if (page.value?.book?.id == b.id) page.value = page.value?.copy(similar = y)
         }
-        findCopies(b)
+        if (with == null) findCopies(b) else { finding?.cancel(); page.value = page.value?.copy(found = Found(listOf(Found.Ranked(with, 0.0, null)), emptyList())) }
     }
+
+    /** The same book in other recordings: other readers, and the dramatised version with all its parts. */
+    private suspend fun editions(b: Book): List<Book> {
+        if (b.archive != null) return emptyList()
+        val q = Matcher.tidy(Matcher.short(b)); val by = b.authors.firstOrNull()?.let(Matcher::surname).orEmpty()
+        val shop = viewModelScope.async { runCatching { g.audible.search("$q $by".trim(), 40) }.getOrDefault(emptyList()) }
+        val apple = viewModelScope.async { runCatching { g.apple.search("$q $by dramatized".trim(), g.settings.region) }.getOrDefault(emptyList()) }
+        return Shop.merge("$q $by", clean(shop.await()), apple.await().filter { it.edition.dramatised }).filter { it.id != b.id && it.sameWork(b) && it.editionKey + it.narrators.firstOrNull() != b.editionKey + b.narrators.firstOrNull() }.take(12)
+    }
+
+    /** Something from the listener's own places was picked by hand: open it as the book it is, or as a book of its own. */
+    fun take(c: Copy) {
+        val near = search.value.let { it.books.orEmpty() + it.drama.orEmpty() }
+        viewModelScope.launch {
+            var b = Listing.book(c, near)
+            if (b.id.startsWith("own:") && b.summary == null) {
+                val more = kotlinx.coroutines.withTimeoutOrNull(3_000) { runCatching { g.audible.search(Matcher.tidy(b.name + " " + b.author), 20) }.getOrNull() }.orEmpty()
+                b = Listing.book(c, near + more)
+            }
+            open(b, c)
+        }
+    }
+
+    /** Words of the listener's own, for this book: whatever turns up can be picked. */
+    val typed = MutableStateFlow<Look?>(null)
+    private var typing: Job? = null
+    fun lookFor(text: String) { typing?.cancel(); if (text.isBlank()) { typed.value = null; return }; typed.value = Look(waiting = listOf("your sources")); typing = viewModelScope.launch { g.finder.look(text).collect { typed.value = it } } }
 
     fun findCopies(b: Book, again: Boolean = false) {
         if (!again && Graph.shelf.get(b.id)?.tracks?.isNotEmpty() == true) return
         finding?.cancel()
         page.value = page.value?.copy(finding = true)
+        if (again) g.finder.forget()
         finding = viewModelScope.launch {
-            val f = runCatching { g.finder.find(b) }.getOrElse { Found(emptyList(), listOf(it.message ?: "Couldn't look.")) }
-            if (page.value?.book?.id == b.id) page.value = page.value?.copy(finding = false, found = f)
+            // Each answer shows as it comes in; the slowest place holds nothing up.
+            try { g.finder.watch(b).collect { f -> if (page.value?.book?.id == b.id) page.value = page.value?.copy(found = f) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { if (page.value?.book?.id == b.id) page.value = page.value?.copy(found = Found(emptyList(), listOf(e.message ?: "Couldn't look."))) }
+            if (page.value?.book?.id == b.id) page.value = page.value?.copy(finding = false)
         }
     }
 
     /** Plays the copy already found, so pressing play doesn't search twice. */
     fun play(b: Book, copy: Copy? = null) {
-        val best = copy ?: page.value?.takeIf { it.book.id == b.id }?.found?.best?.takeIf { g.shelf.get(b.id)?.tracks.isNullOrEmpty() }
+        val p = page.value?.takeIf { it.book.id == b.id }; val s = g.shelf.get(b.id)
+        val best = copy ?: p?.chosen?.takeIf { it.key != s?.copyKey } ?: p?.found?.best?.takeIf { s?.tracks.isNullOrEmpty() && (it.ready == true || !p.finding) }
         g.deck.play(b, copy = best)
     }
 

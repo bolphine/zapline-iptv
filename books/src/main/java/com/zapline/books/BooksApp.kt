@@ -33,6 +33,7 @@ object Graph {
     lateinit var deck: Deck; private set
     lateinit var downloads: Downloads; private set
     val librivox by lazy { LibriVox(archive = System.getProperty("zapline.archive") ?: "https://archive.org") }
+    val apple by lazy { Apple(base = System.getProperty("zapline.apple") ?: "https://itunes.apple.com") }
     val names = ChapterNames()
     private var addonCache: Pair<List<String>, List<BookAddon>>? = null
 
