@@ -107,7 +107,7 @@ fun Root(vm: BooksVm, showPlayer: androidx.compose.runtime.MutableState<Boolean>
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     val page by vm.page.collectAsState(); val list by vm.list.collectAsState(); val now by vm.g.deck.now.collectAsState()
     val asked by vm.g.who.asked.collectAsState(); val incoming by vm.incoming.collectAsState(); val toast by vm.toast.collectAsState()
-    val search by vm.search.collectAsState()
+    val search by vm.search.collectAsState(); val wishing by vm.wishing.collectAsState()
     var player by showPlayer
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(now.playing) { if (now.playing) (ctx as? MainActivity)?.askNotifications() }
@@ -119,6 +119,7 @@ fun Root(vm: BooksVm, showPlayer: androidx.compose.runtime.MutableState<Boolean>
         AnimatedContent(tab, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) }, label = "tab") { t ->
             when (t) { Tab.HOME -> HomeScreen(vm) { player = true }; Tab.SEARCH -> SearchScreen(vm); Tab.LIBRARY -> LibraryScreen(vm); Tab.SETTINGS -> SettingsScreen(vm) }
         }
+        AnimatedContent(wishing, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "wish") { on -> if (on) { BackHandler(page == null && list == null && !player) { vm.wishing.value = false }; WishScreen(vm) } }
         AnimatedContent(list != null, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "list") { on -> if (on) list?.let { BackHandler(page == null && !player) { vm.list.value = null }; ListScreen(vm, it) } }
         AnimatedContent(page, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentKey = { it?.book?.id }, label = "page") { p -> if (p != null) { BackHandler(!player) { vm.page.value = null }; BookScreen(vm, p) { player = true } } }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Ink.Page.copy(alpha = 0.96f)))).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = 10.dp)) {
@@ -126,7 +127,7 @@ fun Root(vm: BooksVm, showPlayer: androidx.compose.runtime.MutableState<Boolean>
             if (page == null) Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Ink.Raised).padding(5.dp)) {
                 Tab.entries.forEach { t ->
                     val on = t == tab
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(if (on) Ink.High else Color.Transparent).clickable { vm.list.value = null; tab = t }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(if (on) Ink.High else Color.Transparent).clickable { vm.list.value = null; vm.wishing.value = false; tab = t }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(t.icon, null, Modifier.size(22.dp), tint = if (on) Ink.Lamp else Ink.Soft)
                         Text(t.label, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelSmall, color = if (on) Ink.Text else Ink.Soft)
                     }

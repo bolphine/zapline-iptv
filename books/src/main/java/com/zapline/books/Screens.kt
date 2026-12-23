@@ -63,7 +63,7 @@ fun Empty(title: String, body: String? = null, action: String? = null, onAction:
 @Composable
 fun HomeScreen(vm: BooksVm, onPlayer: () -> Unit) {
     val rows by vm.home.collectAsState(); val state by vm.homeState.collectAsState(); val now by vm.g.deck.now.collectAsState()
-    val tick by vm.g.shelf.changes.collectAsState()
+    val tick by vm.g.shelf.changes.collectAsState(); val picks by vm.picks.collectAsState()
     val listening = remember(tick) { vm.g.shelf.listening() }
     val first = now.book?.takeIf { !it.finished }?.let { vm.g.shelf.get(it.book.id) ?: it } ?: listening.firstOrNull()
     val mood = Mood.from(first?.book?.coverSmall ?: rows.firstOrNull()?.books?.firstOrNull()?.coverSmall)
@@ -80,6 +80,12 @@ fun HomeScreen(vm: BooksVm, onPlayer: () -> Unit) {
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(rest, key = { it.book.id }) { s -> Shelfie(s) { vm.open(s.book) } } }
         }
         if (listening.isNotEmpty()) item(key = "week") { Week(vm, tick) }
+        if (vm.g.settings.ai != null && (picks.list.isNotEmpty() || picks.busy || first != null)) item(key = "picks") {
+            Head("Picked for you", onMore = { vm.wishing.value = true })
+            if (picks.list.isEmpty()) Note(if (picks.busy) "Thinking about what you'd like…" else picks.problem ?: "Tap for suggestions.", Modifier.padding(horizontal = 20.dp), warn = picks.problem != null && !picks.busy)
+            else LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(picks.list, key = { it.book.id }) { p -> PickCard(p) { vm.open(p.book) } } }
+            Row(Modifier.padding(start = 20.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Pick("Ask for something", icon = Icons.Default.AutoAwesome) { vm.wishing.value = true } }
+        }
         if (first == null) item(key = "hello") { Text("What shall we listen to?", Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp), style = MaterialTheme.typography.displaySmall) }
         rows.forEach { r ->
             item(key = r.title) {
@@ -99,6 +105,56 @@ fun HomeScreen(vm: BooksVm, onPlayer: () -> Unit) {
 }
 
 @Composable
+private fun PickCard(p: Taste.Picked, onClick: () -> Unit) = Row(Modifier.width(300.dp).height(140.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x1FFFFFFF)).clickable(onClick = onClick).padding(12.dp)) {
+    Cover(p.book, Modifier.size(92.dp), 12.dp)
+    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+        Text(p.book.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(p.book.edition.label ?: p.book.author, style = MaterialTheme.typography.labelMedium, color = if (p.book.edition.label != null) Ink.Lamp else Ink.Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(p.why, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall, color = Color(0xD9FFFFFF), maxLines = 5, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Books for a mood, a length, or "like that one but funnier", chosen by the assistant from what this listener likes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WishScreen(vm: BooksVm) {
+    val w by vm.wished.collectAsState(); val home by vm.picks.collectAsState(); var q by rememberSaveable { mutableStateOf(w.wish.orEmpty()) }
+    val tick by vm.g.shelf.changes.collectAsState(); val last = remember(tick) { (vm.g.shelf.listening() + vm.g.shelf.finished()).firstOrNull()?.book?.name }
+    val show = if (w.wish != null) w else home
+    Column(Modifier.fillMaxSize().background(Ink.Page).statusBarsPadding()) {
+        Row(Modifier.padding(start = 8.dp, top = 8.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.clip(CircleShape).clickable { vm.wishing.value = false }.padding(12.dp))
+            Text("What are you in the mood for?", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 2)
+        }
+        LazyColumn(contentPadding = PaddingValues(bottom = Under)) {
+            item(key = "ask") {
+                Entry(q, { q = it }, "Like Iron Gold, but funnier", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), search = true) { vm.wish(q) }
+                FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOfNotNull(last?.let { "More like $it" }, "Full cast, dramatised", "Something funny", "Under 8 hours", "Nothing like my usual").forEach { x -> Pick(x, w.wish == x) { q = x; vm.wish(x) } }
+                    if (w.wish != null) Pick("Clear") { q = ""; vm.wished.value = BooksVm.Picks() }
+                }
+            }
+            if (show.busy) item(key = "busy") { Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), color = Ink.Lamp, strokeWidth = 2.dp); Text(if (show.list.isEmpty()) "Thinking about what you'd like…" else "Still looking…", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = Ink.Soft) } }
+            show.problem?.let { t -> item(key = "problem") { Note(t, Modifier.padding(20.dp), warn = true) } }
+            items(show.list, key = { it.book.id }) { p ->
+                val saved = remember(tick, p.book.id) { vm.g.shelf.get(p.book.id)?.wanted == true }
+                Column(Modifier.fillMaxWidth().clickable { vm.open(p.book) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row { Cover(p.book, Modifier.size(92.dp), 13.dp)
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Text(p.book.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(listOfNotNull(p.book.edition.label, p.book.author, p.book.length.ifEmpty { null }).joinToString("  ·  "), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = Ink.Soft, maxLines = 2)
+                            Text(p.why, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium)
+                            if (p.alsoDramatised) Text("There's a dramatised version too", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = Ink.Lamp)
+                        } }
+                    Row(Modifier.padding(start = 106.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Pick(if (saved) "Saved" else "Save", saved, Icons.Default.Bookmark) { vm.want(p.book) }; Pick("Not for me") { vm.notForMe(p.book) } }
+                }
+            }
+            if (w.wish == null && !home.busy && home.list.isNotEmpty()) item(key = "again") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { Pick("Different ones", icon = Icons.Default.Refresh) { vm.refreshPicks(true) } } }
+        }
+    }
+}
+
+@Composable
 private fun NowCard(vm: BooksVm, s: Shelved, now: Now, onPlayer: () -> Unit) {
     val live = now.book?.book?.id == s.book.id; val pos = if (live) now.posMs else s.positionMs
     val ch = s.chapterAt(pos)
@@ -106,7 +162,8 @@ private fun NowCard(vm: BooksVm, s: Shelved, now: Now, onPlayer: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Cover(s.book, Modifier.size(118.dp), 18.dp)
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(s.book.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(s.book.name, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                s.book.edition.label?.let { Text(it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = Ink.Lamp) }
                 Text(ch?.title ?: s.book.author, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = Color(0xCCFFFFFF), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -120,6 +177,8 @@ private fun NowCard(vm: BooksVm, s: Shelved, now: Now, onPlayer: () -> Unit) {
                 else Icon(if (live && now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (live && now.playing) "Pause book" else "Carry on listening", Modifier.size(30.dp), tint = Ink.OnLamp)
             }
         }
+        // Coming back to a book is when the thread has been lost.
+        if (vm.g.settings.ai != null && pos > 120_000 && !(live && now.playing)) Row(Modifier.padding(top = 12.dp)) { Pick("Where was I?", icon = Icons.Default.History) { vm.g.who.ask(catchUp = true, of = s) } }
     }
 }
 

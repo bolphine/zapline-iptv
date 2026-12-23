@@ -88,6 +88,10 @@ fun BookScreen(vm: BooksVm, p: PageState, onPlayer: () -> Unit) {
                     Icon(Icons.Default.ChevronRight, null, tint = Ink.Soft)
                 }
             }
+            if (s != null && (s.started || s.finished)) item(key = "taste") {
+                val v = remember(tick, b.id) { vm.g.settings.taste(b.id) }
+                Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { listOf("loved" to "Loving it", "fine" to "It's fine", "no" to "Not for me").forEach { (k, n) -> Pick(n, v == k) { vm.rate(b, if (v == k) null else k) } } }
+            }
             b.summary?.let { t -> item(key = "about") { Text(t, Modifier.padding(horizontal = 20.dp, vertical = 14.dp).clickable { more = !more }, style = MaterialTheme.typography.bodyMedium, color = Color(0xD9FFFFFF), maxLines = if (more) 200 else 6, overflow = TextOverflow.Ellipsis) } }
             if (s != null && s.bookmarks.isNotEmpty()) { item(key = "bmh") { Head("Bookmarks") }; items(s.bookmarks, key = { "bm${it.made}" }) { m -> MarkLine(s, m, { vm.g.deck.play(b, m.atMs); onPlayer() }) { vm.g.shelf.update(b.id) { x -> x.copy(bookmarks = x.bookmarks - m) }; vm.g.deck.refresh() } } }
             if (p.editions.isNotEmpty()) item(key = "editions") { Head("Other versions"); LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(p.editions, key = { it.id }) { x -> BookTile(x, width = 124.dp, note = if (x.edition.label == null) x.narrators.firstOrNull()?.let { "Read by $it" } else null) { vm.open(x) } } } }

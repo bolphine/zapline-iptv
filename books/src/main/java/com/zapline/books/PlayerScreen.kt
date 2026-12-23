@@ -79,8 +79,10 @@ fun PlayerScreen(vm: BooksVm, now: Now, onOpenBook: () -> Unit, onClose: () -> U
                     Skip(set.forward, true) { buzz.performHapticFeedback(HapticFeedbackType.TextHandleMove); deck.skip(set.forward * 1000L) }
                     Round(Icons.Default.SkipNext, "Next chapter", 46) { deck.chapter(1) }
                 }
-                Row(Modifier.padding(top = if (short) 12.dp else 20.dp).fillMaxWidth().height(54.dp).clip(RoundedCornerShape(27.dp)).background(Color(0x2EFFFFFF)).clickable { vm.g.who.ask() }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PersonSearch, null, tint = Ink.Lamp); Text("Who's that?", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.padding(top = if (short) 12.dp else 20.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    @Composable fun ask(icon: ImageVector, t: String, w: Float, f: () -> Unit) = Row(Modifier.weight(w).height(54.dp).clip(RoundedCornerShape(27.dp)).background(Color(0x2EFFFFFF)).clickable(onClick = f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, tint = Ink.Lamp); Text(t, Modifier.padding(start = 9.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false) }
+                    ask(Icons.Default.PersonSearch, "Who's that?", 1f) { vm.g.who.ask() }
+                    if (vm.g.settings.ai != null) ask(Icons.Default.History, "Catch me up", 1f) { vm.g.who.ask(catchUp = true) }
                 }
                 Row(Modifier.padding(top = 8.dp, bottom = 6.dp).fillMaxWidth()) {
                     Tool(Icons.Default.Speed, tidySpeed(now.speed), now.speed != 1f) { panel = Panel.SPEED }
@@ -196,13 +198,13 @@ private fun MoreSheet(vm: BooksVm, s: Shelved, onClose: () -> Unit) = Sheet(onCl
         val x = said
         if (x != null) {
             Text(x.first, style = MaterialTheme.typography.headlineSmall)
-            if (x.second == null) Busy() else Text(x.second!!, Modifier.padding(vertical = 14.dp), style = if (ai) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyLarge.copy(fontFamily = Serif))
+            if (x.second == null) Busy() else Text(x.second!!, Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Serif))
             Pick("Back") { vm.g.who.said.value = null }
         } else {
             line(Icons.Default.Groups, "Who's who so far", "Everyone you've met, up to here") { onClose(); vm.g.who.openCast(s) }
-            line(Icons.Default.History, "Remind me", if (ai) "What's just happened, in a few sentences" else "The last page or so, to read") { vm.g.who.recap() }
+            line(Icons.Default.History, if (ai) "Catch me up" else "Remind me", if (ai) "The story so far, and where things stand" else "The last page or so, to read") { if (ai) { onClose(); vm.g.who.ask(catchUp = true) } else vm.g.who.recap() }
             line(Icons.Default.Download, if (vm.g.downloads.done(s)) "On this phone" else "Download", "Listen without a connection") { if (!vm.g.downloads.done(s)) { vm.download(s.book); vm.toast.value = "Downloading" }; onClose() }
-            if (ai) { Text("Ask about the story", Modifier.padding(top = 14.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall); Entry(q, { q = it }, "Why did they leave the city?", search = true) { if (q.isNotBlank()) vm.g.who.recap(q) }; Note("Answers only use what you've heard so far.", Modifier.padding(top = 6.dp)) }
+            if (ai) { Text("Ask about the story", Modifier.padding(top = 14.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall); Entry(q, { q = it }, "Why did they leave the city?", search = true) { if (q.isNotBlank()) { onClose(); vm.g.who.ask(question = q) } } }
         }
         Spacer(Modifier.height(8.dp))
     }

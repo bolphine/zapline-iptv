@@ -9,7 +9,10 @@ import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -34,7 +37,15 @@ data class Asked(
     val problem: String? = null,
     /** Every person met so far, for looking someone up by hand. */
     val everyone: List<Pair<String, Int>> = emptyList(),
+    /** With an assistant: the scene, filling in while it's written, and the questions asked after it. */
+    val scene: Guide.Scene? = null,
+    val thinking: Boolean = false,
+    val catchUp: Boolean = false,
+    val talk: List<Reply> = emptyList(),
+    /** [answer] tells the whole story. */
+    val spoiled: Boolean = false,
 )
+data class Reply(val q: String, val a: String = "", val busy: Boolean = true)
 
 /** "Who's that?": hears the last stretch, finds the names in it, and says who they are without spoiling anything. */
 class WhosThat(private val ctx: Context) {
@@ -64,7 +75,30 @@ class WhosThat(private val ctx: Context) {
     private fun sync(m: Memory, s: Shelved) { m.totalMs = s.durationMs; m.audioChapters = s.chapters.map { it.title to it.startMs } }
     private fun keep(id: String, m: Memory) { try { File(dir, safeName(id) + ".json").writeText(m.json().toString()) } catch (_: Exception) {} }
 
-    fun open(id: String) { scope.launch { memory(id) } }
+    fun open(id: String) { scope.launch { memory(id); Graph.shelf.get(id)?.let { roster(it.book) } } }
+
+    // ------------------------------------------------------------------------------------------ the series' wiki, for the assistant
+
+    private val rosters = java.util.concurrent.ConcurrentHashMap<String, Wiki.Roster>()
+    private val asking = kotlinx.coroutines.sync.Mutex()
+    private fun about(b: Book) = safeName(b.mainSeries?.name ?: b.workKey) + "-" + safeName(b.workKey)
+
+    /** Everyone in the series, properly spelled. Fetched once a month; null when it has no wiki. */
+    suspend fun roster(b: Book): Wiki.Roster? = asking.withLock {
+        if (Graph.settings.ai == null || !Graph.settings.aiKnows) return@withLock null
+        val k = about(b); rosters[k]?.let { return@withLock it }
+        withContext(Dispatchers.IO) {
+            val f = File(dir, "wiki-$k.json"); val site = Graph.shelf.get(b.id)?.wiki
+            val old = runCatching { JSONObject(f.readText()) }.getOrNull()?.takeIf { it.optString("asked") == site.orEmpty() && System.currentTimeMillis() - it.optLong("made") < (if (it.has("api")) 30 else 3) * 86_400_000L }
+            if (old != null) return@withContext if (old.has("api")) Wiki.Roster.from(old).also { rosters[k] = it } else null
+            val r = try { wiki.roster(b, site) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return@withContext null }
+            runCatching { f.writeText((r?.json() ?: JSONObject().put("made", System.currentTimeMillis())).put("asked", site.orEmpty()).toString()) }
+            r?.also { rosters[k] = it }
+        }
+    }
+    private val pages = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private suspend fun page(r: Wiki.Roster, title: String, most: Int = 6_000): String? = pages["${r.site}/$title"]?.take(most) ?: wiki.words(r, title, 6_000)?.also { pages["${r.site}/$title"] = it }?.take(most)
+    private suspend fun plot(r: Wiki.Roster, b: Book): String? = page(r, b.name.substringBefore(":").trim())?.takeIf { it.length > 300 }
 
     /** Uses the book's text when the download came with it, or when it's a classic whose text is free. */
     fun adoptText(s: Shelved, t: Track?) {
@@ -97,14 +131,93 @@ class WhosThat(private val ctx: Context) {
 
     private var paused = false
 
-    fun ask() {
-        val n = Graph.deck.now.value; val s = n.book ?: return
+    /** [catchUp]: the story so far instead of the scene. [of]: a book that isn't on the deck. [question]: go straight to that. */
+    fun ask(catchUp: Boolean = false, of: Shelved? = null, question: String? = null) {
+        val n = Graph.deck.now.value; val s = of ?: n.book ?: return
+        val here = n.book?.book?.id == s.book.id; val at = if (here) n.posMs else s.positionMs
         job?.cancel()
-        paused = n.playing && Graph.settings.pauseToAsk
+        paused = here && n.playing && Graph.settings.pauseToAsk
         if (paused) Graph.deck.pause()
-        asked.value = Asked(s, n.posMs, working = "Listening back…")
-        job = scope.launch { listen(s, n.posMs, 40_000) }
+        session = null
+        asked.value = Asked(s, at, working = if (Graph.ear.ready) "Listening back…" else "Finding your place…", catchUp = catchUp)
+        job = scope.launch { if (Graph.settings.ai != null) guide(s, at, 60_000, catchUp, question) else listen(s, at, 40_000) }
     }
+
+    /** What the assistant has been told and asked since the sheet was opened. */
+    private class Session(val context: String, val roster: Wiki.Roster?, val turns: ArrayList<Assistant.Turn> = ArrayList())
+    private var session: Session? = null
+
+    /** Hears what hasn't been heard yet of the last [back] milliseconds, and gathers everything the assistant should know. */
+    private suspend fun prepare(s: Shelved, at: Long, back: Long): Pair<Session, Memory.Passage?> {
+        val m = memory(s.book.id) ?: throw java.io.IOException("This book isn't on your shelf any more."); sync(m, s)
+        val knows = Graph.settings.aiKnows; val setup = Graph.settings.ai!!
+        val r = scope.async { runCatching { roster(s.book) }.getOrNull() }
+        var p: Memory.Passage? = null
+        if (Graph.ear.ready) try {
+            var from = (at - back).coerceAtLeast(0)
+            while (from < at - 24_000 && m.hasHeard(from) && m.hasHeard(from + 12_000)) from += 12_000
+            val h = withContext(Dispatchers.Default) { Graph.ear.hear(s, from, (at + 1_500).coerceAtMost(s.durationMs.coerceAtLeast(at + 1))) }
+            p = withContext(Dispatchers.Default) { m.passage(h) }.takeIf { it.text.isNotBlank() }
+            keep(s.book.id, m)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { asked.update { it?.copy(problem = "Couldn't listen back (${e.message ?: e.javaClass.simpleName}), so this goes by your place in the book.") } }
+        val ros = kotlinx.coroutines.withTimeoutOrNull(5_000) { r.await() }
+        // Misheard names are put right here, so the words on screen and the questions use the real ones.
+        val meant = if (ros == null || p == null) emptyList() else withContext(Dispatchers.Default) { p!!.names.map { it.first }.distinct().take(14).mapNotNull { n -> ros.meant(n).firstOrNull()?.let { n to it } } }
+        if (p != null && !p.exact && meant.isNotEmpty()) p = p.copy(names = p.names.map { (n, x) -> (meant.firstOrNull { it.first == n }?.second ?: n) to x })
+        val notes = if (ros == null) Guide.Notes() else kotlinx.coroutines.withTimeoutOrNull(4_000) {
+            val plot = scope.async { plot(ros, s.book) }; val who = meant.map { it.second }.distinct().take(4).map { n -> scope.async { page(ros, n, 1_300)?.let { n to it } } }
+            Guide.Notes(ros.here.ifEmpty { ros.all }, plot.await(), who.awaitAll().filterNotNull(), meant.filter { (h, x) -> !x.contains(h, true) })
+        } ?: Guide.Notes(ros.here.ifEmpty { ros.all }, meant = meant)
+        val st = withContext(Dispatchers.Default) { m.story(at, p?.upTo ?: -1) }
+        val i = s.chapterIndex(at); val done = Graph.shelf.finished().map { it.book.name }.filter { it != s.book.name }
+        val place = Place(s.book, at, s.durationMs, s.chapters.getOrNull(i)?.title, i + 1, s.chapters.size, done)
+        val c = withContext(Dispatchers.Default) { Guide.context(place, st, Guide.budget(setup.model, knows), notes = notes) }
+        return Session(c, ros) to p
+    }
+
+    private suspend fun guide(s: Shelved, at: Long, back: Long, catchUp: Boolean, question: String? = null) {
+        try {
+            val (x, p) = prepare(s, at, back); session = x
+            asked.update { it?.copy(working = null, passage = p, thinking = question == null, scene = if (question == null) Guide.Scene() else null) }
+            scope.launch { val m = memory(s.book.id) ?: return@launch; val l = people(m, at, p?.upTo ?: -1); asked.update { it?.copy(everyone = l) } }
+            if (question != null) { reply(question); return }
+            val q = if (catchUp) Guide.CATCH_UP else Guide.SCENE
+            val a = ai.talk(Graph.settings.ai!!, Guide.system(Graph.settings.aiKnows), x.context, listOf(Assistant.Turn(true, q))) { t -> asked.update { it?.copy(scene = if (catchUp) Guide.Scene(t) else Guide.parse(t)) } }
+            x.turns += Assistant.Turn(true, q); x.turns += Assistant.Turn(false, a)
+            asked.update { it?.copy(thinking = false, scene = if (catchUp) Guide.Scene(a) else Guide.parse(a)) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Throwable) {
+            // No answer from the assistant: what the app knows by itself is still there.
+            val m = memory(s.book.id); val l = m?.let { people(it, at) }.orEmpty()
+            asked.update { it?.copy(working = null, thinking = false, scene = it.scene?.takeIf { x -> !x.empty }, problem = e.message ?: "The AI service didn't answer.", everyone = l) }
+        }
+    }
+
+    /** Pages about whoever a question names, however they're spelled in it. */
+    private suspend fun named(r: Wiki.Roster?, q: String, most: Int = 3_000): List<Pair<String, String>> {
+        if (r == null) return emptyList()
+        val l = withContext(Dispatchers.Default) { Regex("[\\p{L}'’-]{4,}").findAll(q).map { it.value }.filter { w -> w[0].isUpperCase() || w.lowercase() !in plain }.distinct().take(8).mapNotNull { r.meant(it).firstOrNull() }.distinct().take(2).toList() }
+        return l.mapNotNull { n -> page(r, n, most)?.let { n to it } }
+    }
+    private val plain = "what when where which who's whos that this with have does they them their there then than from about just happened happening why would could should will were been being into some someone something mean means matter matters explain tell more between know known before after again still book chapter character people story scene part name said says going want wants talking speaking important called planet ship house family friend enemy brother sister father mother killed dead alive other side".split(' ').toSet()
+
+    /** Something typed or tapped under the answer. */
+    fun reply(question: String) {
+        val q = question.trim(); if (q.isEmpty()) return
+        asked.update { it?.copy(talk = it.talk + Reply(q)) }
+        job = scope.launch {
+            fun set(f: (Reply) -> Reply) = asked.update { a -> a?.copy(talk = a.talk.dropLast(1) + f(a.talk.last())) }
+            try {
+                val a = asked.value ?: return@launch; val x = session ?: prepare(a.book, a.atMs, 30_000).first.also { session = it }
+                val full = Guide.with(q + (a.name?.let { n -> "\n(They were just looking at $n.)" } ?: "") + "\nAnswer in one to five short sentences.", named(x.roster, q))
+                val r = ai.talk(Graph.settings.ai!!, Guide.system(Graph.settings.aiKnows), x.context, x.turns + Assistant.Turn(true, full)) { t -> set { it.copy(a = t) } }
+                x.turns += Assistant.Turn(true, full); x.turns += Assistant.Turn(false, r); set { it.copy(a = r, busy = false) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { set { it.copy(a = e.message ?: "The AI service didn't answer.", busy = false) } }
+        }
+    }
+
+    /** Back from one person to the scene. */
+    fun scene() = asked.update { it?.copy(name = null, known = null, answer = null, wiki = null, wikiState = null, answering = false, spoiled = false) }
 
     /** The cast list on its own: everyone met so far in [s]. */
     fun openCast(s: Shelved, name: String? = null) {
@@ -115,7 +228,7 @@ class WhosThat(private val ctx: Context) {
     }
 
     /** Goes further back when the name was said earlier. */
-    fun further() { val a = asked.value ?: return; job?.cancel(); asked.value = a.copy(working = "Listening further back…", name = null, known = null); job = scope.launch { listen(a.book, a.atMs, 150_000) } }
+    fun further() { val a = asked.value ?: return; job?.cancel(); asked.value = a.copy(working = "Listening further back…", name = null, known = null, talk = emptyList(), problem = null); job = scope.launch { if (Graph.settings.ai != null) guide(a.book, a.atMs, 200_000, a.catchUp) else listen(a.book, a.atMs, 150_000) } }
 
     private suspend fun listen(s: Shelved, at: Long, back: Long) {
         val m = memory(s.book.id) ?: return
@@ -140,22 +253,34 @@ class WhosThat(private val ctx: Context) {
 
     fun pick(name: String) {
         val a = asked.value ?: return
-        asked.value = a.copy(name = name, known = null, firstAt = null, answer = null, wiki = null, wikiState = null, answering = false)
+        asked.value = a.copy(name = name, known = null, firstAt = null, answer = null, wiki = null, wikiState = null, answering = Graph.settings.ai != null, spoiled = false)
         scope.launch {
             val m = memory(a.book.book.id) ?: return@launch
             val (st, k) = withContext(Dispatchers.Default) { m.story(a.atMs, a.passage?.upTo ?: -1).let { it to it.known(name) } }
             if (asked.value?.name != name) return@launch
-            asked.value = asked.value?.copy(known = k, name = k?.name ?: name, firstAt = k?.let { st.timeOf(it.first) }, everyone = people(m, a.atMs, a.passage?.upTo ?: -1))
-            if (k != null && Graph.settings.ai != null) explain(k, st)
+            // The wiki's spelling is right; a recogniser's isn't.
+            val shown = if (k == null || session?.roster != null && !st.fromBook) name else k.name
+            val l = people(m, a.atMs, a.passage?.upTo ?: -1); asked.update { it?.copy(known = k, name = shown, firstAt = k?.let { x -> st.timeOf(x.first) }, everyone = l) }
+            if (Graph.settings.ai != null) explain(shown)
         }
     }
 
-    private suspend fun explain(k: Known, st: Memory.Story, question: String? = null) {
-        val set = Graph.settings.ai ?: return; val b = asked.value?.book?.book ?: return
-        asked.value = asked.value?.copy(answering = true)
-        val r = runCatching { ai.ask(set, Assistant.RULES, Assistant.aboutPrompt(b, k, st, question)) }
-        if (asked.value?.name == k.name) asked.value = asked.value?.copy(answering = false, answer = r.getOrElse { it.message })
+    private suspend fun explain(name: String, spoil: Boolean = false) {
+        val a = asked.value ?: return
+        fun set(f: (Asked) -> Asked) = asked.update { if (it?.name == name) f(it) else it }
+        set { it.copy(answering = true, answer = null, spoiled = spoil) }
+        try {
+            val x = session ?: prepare(a.book, a.atMs, 30_000).first.also { session = it }
+            val real = x.roster?.let { r -> withContext(Dispatchers.Default) { r.meant(name).firstOrNull() } }
+            val notes = real?.let { page(x.roster!!, it, if (spoil) 6_000 else 3_500)?.let { t -> listOf(it to t) } }.orEmpty()
+            val q = Guide.with(if (spoil) Guide.about(name).substringBefore('?') + "?\n" + Guide.EVERYTHING else Guide.about(name), notes)
+            val r = ai.talk(Graph.settings.ai!!, Guide.system(Graph.settings.aiKnows, spoil), x.context, (if (spoil) emptyList() else x.turns.toList()) + Assistant.Turn(true, q)) { t -> set { it.copy(answer = t) } }
+            if (!spoil) { x.turns += Assistant.Turn(true, q); x.turns += Assistant.Turn(false, r) }
+            set { it.copy(answering = false, answer = r) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { set { it.copy(answering = false, answer = e.message ?: "The AI service didn't answer.") } }
     }
+    /** Spoilers and all, because they asked. */
+    fun everything() { val n = asked.value?.name ?: return; scope.launch { explain(n, true) } }
 
     /** The fan wiki or Wikipedia: only when pressed, because it knows the ending. */
     fun lookUp() {
@@ -241,19 +366,17 @@ class WhosThat(private val ctx: Context) {
 
     val said = MutableStateFlow<Pair<String, String?>?>(null)
 
-    /** "What's just happened?" in a few sentences (needs an AI key), or simply the last words read. */
-    fun recap(question: String? = null) {
+    /** Without an assistant: simply the last words read. */
+    fun recap() {
         val n = Graph.deck.now.value; val s = n.book ?: return
-        val title = question ?: "The story so far"
+        val title = "Just before this"
         said.value = title to null
         scope.launch {
             val m = memory(s.book.id) ?: return@launch
-            val set = Graph.settings.ai
             val r = runCatching {
                 if (m.text == null && Graph.ear.ready && !m.hasHeard(n.posMs - 20_000)) m.add(Graph.ear.hear(s, (n.posMs - 112_000).coerceAtLeast(0), n.posMs))
                 val st = withContext(Dispatchers.Default) { m.story(n.posMs) }
                 if (st.upTo < 100) "Nothing has been heard yet. Play a little first."
-                else if (set != null) ai.ask(set, Assistant.RULES, if (question == null) Assistant.recapPrompt(s.book, st) else Assistant.questionPrompt(s.book, st, question), 700)
                 else st.text.substring((st.upTo - 1_400).coerceAtLeast(0), st.upTo).let { t -> t.substringAfter(". ", t).trim() }
             }
             said.value = title to (r.getOrNull() ?: r.exceptionOrNull()?.message ?: "That didn't work.")
@@ -271,7 +394,8 @@ class WhosThat(private val ctx: Context) {
         scope.launch {
             Graph.deck.pause()
             val words = try {
-                if (!Graph.ear.ready) "To answer that, open Zapline Books on your phone and download the listening model first."
+                if (Graph.settings.ai != null) prepare(s, n.posMs, 45_000).let { (x, _) -> ai.talk(Graph.settings.ai!!, Guide.system(Graph.settings.aiKnows), x.context, listOf(Assistant.Turn(true, Guide.SPOKEN))) }
+                else if (!Graph.ear.ready) "To answer that, open Zapline Books on your phone and download the listening model first."
                 else {
                     val m = memory(s.book.id)!!; sync(m, s)
                     val p = withContext(Dispatchers.Default) { m.passage(Graph.ear.hear(s, (n.posMs - 35_000).coerceAtLeast(0), n.posMs)) }
@@ -280,7 +404,6 @@ class WhosThat(private val ctx: Context) {
                     val k = m.likeliest(p, st)?.let(st::known) ?: p.names.firstNotNullOfOrNull { st.known(it.first) }
                     when {
                         k == null -> "I didn't catch a name just then."
-                        Graph.settings.ai != null -> runCatching { ai.ask(Graph.settings.ai!!, Assistant.RULES, Assistant.aboutPrompt(s.book, k, st)) }.getOrElse { spoken(k) }
                         else -> spoken(k)
                     }
                 }

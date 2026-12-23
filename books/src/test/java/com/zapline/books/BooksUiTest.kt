@@ -33,6 +33,7 @@ class BooksUiTest {
     private lateinit var server: MockWebServer
     private lateinit var scenario: ActivityScenario<MainActivity>
 
+    private val prompts = java.util.Collections.synchronizedList(ArrayList<String>())
     @Before fun setUp() {
         assumeTrue(System.getenv("ZAPLINE_LIVE") == "1")
         server = MockWebServer()
@@ -49,6 +50,17 @@ class BooksUiTest {
                     p.startsWith("/ad/catalog/audiobook/s/search=iron") -> MockResponse().setHeadersDelay(1200, TimeUnit.MILLISECONDS).setBody("""{"metas":[{"id":"x:11","type":"audiobook","name":"Iron Gold - Pierce Brown","description":"⚡ Instant · M4B · 64 Kbps · 640 MB"},{"id":"x:12","type":"audiobook","name":"Iron Gold (Dramatized Adaptation) [Parts 1-2] - Pierce Brown","description":"⚡ Instant · MP3 · 128 Kbps · 1.2 GB"},{"id":"x:13","type":"audiobook","name":"Iron Gold (Part 1 of 2) (Dramatized Adaptation) - Pierce Brown","description":"Adds to TorBox on play · M4B · 610 MB"}]}""")
                     p.startsWith("/ad/catalog/audiobook/s/search=") -> MockResponse().setBody("""{"metas":[{"id":"x:1","type":"audiobook","name":"Andy Weir - Project Hail Mary [Ray Porter]","description":"⚡ Instant on TorBox\nM4B · 64 Kbps · 442 MB"},{"id":"x:2","type":"audiobook","name":"Andy Weir - The Martian","description":"⚡ Instant\nMP3 · 300 MB"}]}""")
                     p.startsWith("/ad/stream/audiobook/") -> MockResponse().setBody("""{"streams":[{"url":"${server.url("/files/phm.m4b")}","title":"Project Hail Mary.m4b","behaviorHints":{"filename":"Project Hail Mary.m4b","videoSize":463470592}}]}""")
+                    p == "/ai/chat/completions" -> { val b = r.body.readUtf8(); prompts += b
+                        val q = org.json.JSONObject(b).getJSONArray("messages").let { it.getJSONObject(it.length() - 1).getString("content") }
+                        val t = when {
+                            "BOOK: title | author" in q -> "BOOK: The Lies of Locke Lamora | Scott Lynch | Ephraim's heist chapters stretched to a whole book: thieves, wit and a plan that comes apart. | no\nBOOK: A Novel That Isn't Real | Nobody Atall | Made up. | no\nBOOK: Dungeon Crawler Carl | Matt Dinniman | The brutality of Red Rising, but it's very funny about it. | yes\nBOOK: Golden Son | Pierce Brown | Where the saga hits its stride, told by a full cast. | yes"
+                            "Reply with these lines" in q -> "NOW: Ephraim is in Kobachi's shop, buying gear for a job. He doesn't trust him, and the price keeps going up.\nTALKING: Kobachi\nWHO: Kobachi | gadget maker who sells to thieves and spies | haggling with Ephraim\nWHO: Ephraim ti Horn | thief who once fought for the Rising | trying to hide how badly he needs it\nWORD: Gray | caste bred as soldiers and police\nSURE: high"
+                            "Remind them" in q -> "Ephraim has taken a job he can't walk away from. He is gathering what he needs. Right now he is haggling with Kobachi."
+                            "spoilers included" in q -> "Everything there is to know about Kobachi."
+                            "Who is Kobachi" in q -> "Kobachi makes and sells gadgets to people who don't want questions asked. Ephraim is a customer, not a friend."
+                            else -> "Because the job needs tools nobody honest would sell."
+                        }
+                        MockResponse().setHeader("Content-Type", "text/event-stream").setBody(t.chunked(24).joinToString("") { c -> "data: " + org.json.JSONObject().put("choices", org.json.JSONArray().put(org.json.JSONObject().put("delta", org.json.JSONObject().put("content", c)))) + "\n\n" } + "data: [DONE]\n\n") }
                     // An addon that runs while the place it searches is out of reach: it calls that "no results".
                     p == "/bad/manifest.json" -> MockResponse().setBody("""{"name":"Phone addon","catalogs":[{"type":"audiobook","id":"s","extra":[{"name":"search","isRequired":true}]}]}""")
                     p.startsWith("/bad/catalog/") -> MockResponse().setBody("""{"metas":[]}""")
@@ -198,6 +210,58 @@ class BooksUiTest {
         // The shop's part 1 looks for part 1, never the plain reading.
         val p1 = runBlocking { Graph.audible.search("iron gold", 40).first { it.edition.part == 1 } }
         assertTrue(runBlocking { Graph.finder.find(p1) }.copies.filter { it.reason == null }.map { it.copy.name }.let { l -> l.size == 2 && l.all { "Dramatized" in it } })
+    }
+
+    /** Dramatised Iron Gold, part 2, with the name nobody could spell. */
+    @Test fun theAssistantKnowsTheWholeBook() {
+        Graph.settings.welcomed = true; Graph.settings.aiBase = server.url("/ai").toString(); Graph.settings.aiKey = "k"; Graph.settings.aiModel = "stand-in"
+        val b = runBlocking { Graph.audible.search("iron gold", 40).first { it.edition.part == 2 } }
+        val chapters = (1..30).map { Chapter("Chapter ${it + 30}", (it - 1) * 1_376_000L, it * 1_376_000L) }
+        Graph.shelf.save(Shelved(b, listOf(Track("https://cdn/x.m4b", "Iron Gold", 600_000_000, 30 * 1_376_000L)), chapters, "k", "Iron Gold", positionMs = 5_000_000, played = System.currentTimeMillis() - 86_400_000L, probed = true))
+        Graph.ear.fake = { _, _ -> "I told you the price, said Kabatchy, rubbing his hands over the counter. Efraim looked at the door. You always do, he said." }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        waitFor("home") { has("Where was I?") && has("Picked for you") }
+        // Suggestions: only real books, never one that's made up, and the dramatised edition for someone who listens to those.
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Ask for something"))
+        lateinit var vm: BooksVm; scenario.onActivity { vm = androidx.lifecycle.ViewModelProvider(it)[BooksVm::class.java] }
+        try { waitFor("picks") { has("The Lies of Locke Lamora") } } catch (e: AssertionError) { throw AssertionError("picks: ${vm.picks.value.let { p -> "busy=${p.busy} problem=${p.problem} list=${p.list.map { it.book.name }}" }} asked=${prompts.count { "BOOK: title" in it }} home=${vm.homeState.value} header=${has("Picked for you")}", e) }; assertFalse(has("A Novel That Isn't Real"))
+        shot("18-home-picks", 4000)
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Where was I?")); compose.onNodeWithText("Where was I?").performClick()
+        waitFor("caught up") { has("The story so far") && has("Right now he is haggling with Kobachi.", sub = true) }
+        shotDialog("19-where-was-i"); Graph.who.close()
+        scenario.onActivity { Graph.deck.play(b, 5_000_000, start = false) }
+        waitFor("loaded") { Graph.deck.now.value.book != null }
+        scenario.onActivity { Graph.who.ask() }
+        waitFor("scene") { Graph.who.asked.value?.let { !it.thinking && it.scene?.people?.size == 2 } == true }
+        waitFor("on screen") { has("Where you are") && has("Kobachi") }
+        shotDialog("20-scene")
+        prompts.last { "Reply with these lines" in it }.let { x -> for (w in listOf("part 2 of 2", "is probably Kobachi", "is probably Ephraim ti Horn", "WIKI NOTES ON KOBACHI", "PLOT NOTES", "Red Rising")) assertTrue(w, w in x) }
+        Graph.who.pick("Kobachi"); waitFor("person") { Graph.who.asked.value?.answer?.startsWith("Kobachi makes") == true && Graph.who.asked.value?.answering == false }
+        shotDialog("21-person")
+        Graph.who.everything(); waitFor("spoilers") { Graph.who.asked.value?.let { it.spoiled && !it.answering } == true }
+        Graph.who.scene(); Graph.who.reply("Why does he need Kabatchy?"); waitFor("reply") { Graph.who.asked.value?.talk?.lastOrNull()?.let { !it.busy && it.a.startsWith("Because") } == true }
+        // A follow-up carries the whole conversation, and the page about whoever it names.
+        org.json.JSONObject(prompts.last()).getJSONArray("messages").let { m -> assertTrue(m.length() >= 6); assertTrue("WIKI NOTES ON KOBACHI" in m.getJSONObject(m.length() - 1).getString("content")) }
+        shotDialog("22-follow-up"); Graph.who.close()
+        // The service being down still leaves something useful.
+        Graph.settings.aiBase = server.url("/nothing").toString(); scenario.onActivity { Graph.who.ask() }
+        waitFor("said so") { Graph.who.asked.value?.let { it.problem != null && !it.thinking && it.working == null } == true }; Graph.who.close()
+        scenario.close()
+    }
+
+    @Test fun picksComeFromRealBooks() {
+        Graph.settings.welcomed = true; Graph.settings.aiBase = server.url("/ai").toString(); Graph.settings.aiKey = "k"; Graph.settings.aiModel = "stand-in"
+        Graph.settings.setTaste(Book("x", "Red Rising", authors = listOf("Pierce Brown")), "loved")
+        scenario = ActivityScenario.launch(MainActivity::class.java); lateinit var vm: BooksVm
+        scenario.onActivity { vm = androidx.lifecycle.ViewModelProvider(it)[BooksVm::class.java]; vm.wishing.value = true }
+        waitFor("page") { has("What are you in the mood for?") }
+        compose.onNodeWithText("Something funny").performClick()
+        waitFor("answers") { vm.wished.value.let { !it.busy && it.list.size >= 2 } }
+        val l = vm.wished.value.list.map { it.book.name }; assertTrue(l.toString(), "The Lies of Locke Lamora" in l && "Dungeon Crawler Carl" in l && l.none { "Isn't Real" in it })
+        assertTrue(prompts.last().let { "Something funny" in it && "Loved: Red Rising by Pierce Brown" in it })
+        shot("23-mood", 4000)
+        scenario.onActivity { vm.notForMe(vm.wished.value.list.first().book) }; assertEquals("skip", Graph.settings.tastes().values.first { "Locke" in it.second }.first)
+        scenario.close()
     }
 
     @Test fun settingsLook() {

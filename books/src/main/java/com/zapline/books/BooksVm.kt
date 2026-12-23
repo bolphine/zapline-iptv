@@ -42,12 +42,11 @@ class BooksVm(app: Application) : AndroidViewModel(app) {
     private var paging: Job? = null
     private var finding: Job? = null
 
-    init { load(); if (g.settings.torboxKey.isNotBlank()) checkKey() }
 
     // ------------------------------------------------------------------------------------------ home
 
     fun load() = viewModelScope.launch {
-        homeState.value = "loading"
+        homeState.value = "loading"; refreshPicks()
         val a = g.audible
         val genres = Audible.genres[g.settings.region] ?: Audible.genres.getValue("co.uk")
         fun genre(n: String) = genres.first { it.first == n }.let { ListOf(it.first, "genre", it.second) }
@@ -228,6 +227,60 @@ class BooksVm(app: Application) : AndroidViewModel(app) {
         g.downloads.start(b.id)
     }
 
+    // ------------------------------------------------------------------------------------------ picked for you
+
+    /** [wish]: what was asked for, or null for the ones on the home screen. */
+    data class Picks(val list: List<Taste.Picked> = emptyList(), val busy: Boolean = false, val problem: String? = null, val wish: String? = null, val made: Long = 0)
+    val picks = MutableStateFlow(Picks()); val wished = MutableStateFlow(Picks())
+    /** The "what are you in the mood for" page is open. */
+    val wishing = MutableStateFlow(false)
+    private var picking: Job? = null; private var wishJob: Job? = null
+    private val picksFile get() = java.io.File(Graph.app.filesDir, "picks.json")
+
+    private fun loadPicks() = runCatching { org.json.JSONObject(picksFile.readText()).let { o -> picks.value = Picks(o.getJSONArray("l").let { a -> (0 until a.length()).map { Taste.Picked.from(a.getJSONObject(it)) } }, made = o.optLong("t")) } }
+    /** Fresh ones each week, or once there's something new to go on. */
+    fun refreshPicks(force: Boolean = false) {
+        if (g.settings.ai == null) return
+        if (picks.value.list.isEmpty() && !force) loadPicks()
+        val p = picks.value; val shelf = g.shelf.all().filter { it.started || it.finished }
+        if (shelf.isEmpty() && g.settings.tastes().isEmpty() || picking?.isActive == true) return
+        val news = shelf.any { it.finished && it.played > p.made }
+        if (!force && p.list.isNotEmpty() && !news && System.currentTimeMillis() - p.made < 7 * 86_400_000L) return
+        picking = viewModelScope.launch {
+            suggest(null, p.list.map { "${it.book.name} by ${it.book.author}" }) { picks.value = if (it.list.isEmpty() && it.busy) p.copy(busy = true) else it }
+            val r = picks.value; if (r.problem == null && r.list.isNotEmpty()) runCatching { picksFile.writeText(org.json.JSONObject().put("t", r.made).put("l", org.json.JSONArray(r.list.map { it.json() })).toString()) }
+            else if (r.list.isEmpty()) picks.value = p.copy(problem = r.problem)
+        }
+    }
+    fun wish(text: String) { val t = text.trim(); if (t.isEmpty()) return; wishJob?.cancel(); wishJob = viewModelScope.launch { suggest(t, emptyList()) { wished.value = it } } }
+
+    /** Asks the assistant and looks every answer up as it arrives. Anything the shop doesn't have is dropped, so nothing made-up is shown. */
+    private suspend fun suggest(wish: String?, before: List<String>, show: (Picks) -> Unit) = kotlinx.coroutines.coroutineScope {
+        show(Picks(busy = true, wish = wish))
+        fun n(s: Shelved) = "${s.book.name} by ${s.book.authors.firstOrNull().orEmpty()}"
+        val all = g.shelf.all(); val t = g.settings.tastes(); val old = System.currentTimeMillis() - 30 * 86_400_000L
+        fun said(v: String) = t.values.filter { it.first == v }.map { it.second }
+        val rated = t.filterValues { it.first != "skip" }.keys; val begun = all.filter { it.started && !it.finished && it.book.id !in rated }
+        val drama = all.filter { it.started || it.finished }.let { l -> l.isNotEmpty() && l.count { it.book.edition.dramatised } * 3 >= l.size }
+        val ask = Taste.prompt(said("loved"), said("fine") + all.filter { it.finished && it.book.id !in rated }.map(::n), said("no"), begun.filter { it.played >= old }.map(::n), begun.filter { it.played < old && it.fraction < 0.6 }.map(::n), g.shelf.wanted().map(::n), said("skip") + before, drama, wish)
+        val got = arrayOfNulls<Taste.Picked>(40); val seen = HashSet<String>(); val jobs = ArrayList<Job>(); val gate = kotlinx.coroutines.sync.Semaphore(4); val lock = Any(); var answered = 0
+        val have = all.map { it.book.workKey }.toSet() + t.values.map { it.second }.toSet()
+        val wantsDrama = drama || wish != null && Edition.of(wish).dramatised
+        fun now() = synchronized(lock) { got.filterNotNull().distinctBy { it.book.workKey } }
+        fun take(text: String) = Taste.parse(text).forEachIndexed { i, x -> if (i < got.size && seen.add(x.title.lowercase())) { answered++; jobs += launch(Dispatchers.Default) { gate.acquire(); try {
+            val r = runCatching { Taste.check(x, g.audible, wantsDrama) }.getOrNull()
+            if (r != null && r.book.workKey !in have) { synchronized(lock) { got[i] = r }; show(Picks(now(), true, wish = wish)) }
+        } finally { gate.release() } } } }
+        try {
+            var upTo = 0
+            val r = Assistant().talk(g.settings.ai!!, Taste.SYSTEM, null, listOf(Assistant.Turn(true, ask)), "medium") { s -> val e = s.lastIndexOf('\n'); if (e > upTo) { upTo = e; viewModelScope.launch { take(s.take(e)) } } }
+            take(r); while (jobs.any { it.isActive }) jobs.toList().forEach { it.join() }
+            val l = now(); show(Picks(l, false, if (l.isEmpty()) (if (answered > 0) "None of its suggestions could be found in the shop. Try other words." else "The answer couldn't be read. Try again.") else null, wish, System.currentTimeMillis()))
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { show(Picks(now(), false, e.message ?: "The AI service didn't answer.", wish)) }
+    }
+    fun rate(b: Book, v: String?) { g.settings.setTaste(b, v); g.shelf.changes.value++ }
+    fun notForMe(b: Book) { g.settings.setTaste(b, "skip"); picks.value = picks.value.copy(list = picks.value.list.filter { it.book.id != b.id }); wished.value = wished.value.copy(list = wished.value.list.filter { it.book.id != b.id }); val r = picks.value; runCatching { picksFile.writeText(org.json.JSONObject().put("t", r.made).put("l", org.json.JSONArray(r.list.map { it.json() })).toString()) } }
+
     // ------------------------------------------------------------------------------------------ links from outside
 
     fun arrived(text: String) {
@@ -300,4 +353,7 @@ class BooksVm(app: Application) : AndroidViewModel(app) {
     }
     fun dropAddon(link: String) { g.settings.addons = g.settings.addons - link }
     suspend fun addIndexer(link: String): String? = runCatching { Torznab(link.trim()).search("test") }.fold({ g.settings.indexers = (g.settings.indexers + link.trim()).distinct(); null }, { it.message ?: "That address didn't answer." })
+
+    // Last, so that everything above exists before any of it starts.
+    init { load(); if (g.settings.torboxKey.isNotBlank()) checkKey() }
 }

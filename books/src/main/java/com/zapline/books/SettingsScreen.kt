@@ -111,13 +111,16 @@ private fun AiBlock(vm: BooksVm) {
     if (!open) { Text("Answers in full sentences (optional AI key)", Modifier.padding(top = 10.dp).clickable { open = true }.padding(vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = Ink.Lamp); return }
     val kinds = listOf("" to "Claude", "https://generativelanguage.googleapis.com/v1beta/openai" to "Gemini", "https://api.openai.com/v1" to "OpenAI", "https://openrouter.ai/api/v1" to "OpenRouter", "http://" to "Other")
     Choices("AI answers (optional)", kinds, kinds.firstOrNull { it.first == base }?.first ?: "http://") { base = it; set.aiBase = it; models = emptyList(); model = ""; set.aiModel = "" }
-    Note("With your own key, “Who's that?”, reminders and questions are answered in a few plain sentences. Only the parts you've heard are sent, and it's told to use nothing else.", Modifier.padding(top = 8.dp, bottom = 8.dp))
+    Note("With your own key, “Who's that?” tells you what's going on and who's in the scene, catches you up after a break, answers questions and recommends books. The book's name, your place and the words just heard are sent to the service you choose.", Modifier.padding(top = 8.dp, bottom = 8.dp))
     if (kinds.none { it.first == base && it.first != "http://" }) Entry(base, { base = it; set.aiBase = it }, "http://192.168.1.10:11434/v1", Modifier.padding(bottom = 8.dp))
     Entry(key, { key = it; set.aiKey = it }, "API key", secret = true)
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Pick(if (model.isBlank()) "Choose a model" else model) { note = "Loading…"; scope.launch { runCatching { Assistant().models(Assistant.Setup(base, key, "")) }.fold({ models = it; note = if (it.isEmpty()) "No models listed." else null }, { note = it.message }) } }
         if (key.isNotBlank()) Pick("Remove key") { key = ""; set.aiKey = ""; open = false }
     }
+    if (base.isBlank() && key.isNotBlank()) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("claude-sonnet-5-6" to "Sonnet 5.6 · better", "claude-haiku-5-5" to "Haiku 5.5 · cheapest").forEach { (id, n) -> Pick(n, model == id) { model = id; set.aiModel = id; models = emptyList(); note = null } } }
+    if (set.ai != null) Row(Modifier.padding(top = 8.dp)) { Pick("Test it") { note = "Asking…"; scope.launch { val t = System.currentTimeMillis(); note = runCatching { Assistant().ask(set.ai!!, "Reply in one short sentence.", "Say hello to someone who loves audiobooks.") }.fold({ "It works (%.1f s): ".format((System.currentTimeMillis() - t) / 1000.0) + it }, { it.message ?: "No answer." }) } } }
     note?.let { Note(it, Modifier.padding(top = 6.dp)) }
+    if (set.ai != null) { var knows by remember { mutableStateOf(set.aiKnows) }; Choice("Let it use the whole book", "It knows the story and reads the series' fan wiki, so it can place you and recognise obscure or misheard names. It's told not to give away what's ahead, but it could slip. Off: it only gets what you've heard.", knows) { knows = it; set.aiKnows = it } }
     Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { models.forEach { m -> Text(m, Modifier.fillMaxWidth().clickable { model = m; set.aiModel = m; models = emptyList() }.padding(10.dp), style = MaterialTheme.typography.bodyMedium) } }
 }

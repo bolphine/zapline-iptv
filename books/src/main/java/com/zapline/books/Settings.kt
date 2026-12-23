@@ -38,7 +38,14 @@ class Settings(ctx: Context) {
     var aiBase: String get() = s("aiBase"); set(v) = put("aiBase", v.trim())
     var aiKey: String get() = s("aiKey"); set(v) = put("aiKey", v.trim())
     var aiModel: String get() = s("aiModel"); set(v) = put("aiModel", v.trim())
+    /** It may use what it knows of the whole book and the series' wiki, stopping at the listener's place. Off: only what was heard. */
+    var aiKnows: Boolean get() = p.getBoolean("aiKnows", true); set(v) = put("aiKnows", v)
     val ai: Assistant.Setup? get() = if (aiKey.isBlank() || aiModel.isBlank()) null else Assistant.Setup(aiBase, aiKey, aiModel)
+
+    /** What the listener thought of books: id → "loved", "fine", "no" (after listening) or "skip" (a suggestion turned down), with the title for the assistant. */
+    fun tastes(): Map<String, Pair<String, String>> = runCatching { JSONObject(s("taste", "{}")).let { o -> o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { it.getString(0) to it.getString(1) } } } }.getOrDefault(emptyMap())
+    fun taste(id: String): String? = tastes()[id]?.first
+    fun setTaste(b: Book, v: String?) { val o = runCatching { JSONObject(s("taste", "{}")) }.getOrDefault(JSONObject()); if (v == null) o.remove(b.id) else o.put(b.id, org.json.JSONArray().put(v).put("${b.name} by ${b.authors.firstOrNull().orEmpty()}")); put("taste", o.toString()) }
 
     var lastBook: String? get() = p.getString("last", null); set(v) = put("last", v)
     var recent: List<String> get() = s("recent").lines().filter { it.isNotBlank() }; set(v) = put("recent", v.take(10).joinToString("\n"))

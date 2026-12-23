@@ -85,7 +85,7 @@ object Web {
         }
         return withContext(Dispatchers.IO) { x.use(use) }
     }
-    const val AGENT = "ZaplineBooks/1.1 (https://github.com/bolphine/zapline-iptv)"
+    const val AGENT = "ZaplineBooks/1.5 (https://github.com/bolphine/zapline-iptv)"
     suspend fun text(url: String, http: OkHttpClient = client, headers: Map<String, String> = emptyMap()): String =
         ask(Request.Builder().url(url).header("User-Agent", AGENT).apply { headers.forEach { (k, v) -> header(k, v) } }.build(), http) { r ->
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")

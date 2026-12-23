@@ -310,6 +310,64 @@ ${"Nobody followed her, and the river was louder than it had any right to be on 
         assertNull(Names.closest("Robert", listOf("Shallan", "Kaladin")))
     }
 
+    // ---- the assistant ----
+
+    private val setup = Assistant.Setup("", "k", "claude-sonnet-5-6")
+
+    @Test fun readsASceneWhileItsStillArriving() {
+        val t = "NOW: Lyria is in the market on Luna. Philippe is teasing her.\nTALKING: Philippe\nWHO: Kobachi | gadget maker Ephraim buys from | haggling over price\nWHO: **Lyria** | Red from the Mars camps, now a servant\nWORD: Sovereign | elected leader of the Republic\nSURE: low"
+        val s = Guide.parse(t)
+        assertEquals("Lyria is in the market on Luna. Philippe is teasing her.", s.now); assertEquals("Philippe", s.talking); assertTrue(s.unsure)
+        assertEquals(listOf(Guide.Person("Kobachi", "Gadget maker Ephraim buys from", "Haggling over price"), Guide.Person("Lyria", "Red from the Mars camps, now a servant")), s.people); assertEquals(listOf("Sovereign" to "Elected leader of the Republic"), s.words)
+        // At every point on the way, what's shown is a beginning of the answer and never a stray key.
+        for (i in 0..t.length) Guide.parse(t.take(i)).let { p -> assertTrue("$i: ${p.now}", s.now.startsWith(p.now)); assertTrue(p.people.size <= 2) }
+        // One that ignores the shape is still readable.
+        assertEquals("They are on Luna. It is night.", Guide.parse("They are on Luna.\nIt is night.").now); assertNull(Guide.parse("NOW: x\nTALKING: unknown").talking)
+    }
+
+    @Test fun tellsTheAssistantWhereYouAre() {
+        val p2 = part2.copy(series = listOf(Series("s", "Red Rising", "4"))); val m = Memory().apply { (0..9).forEach { add(Heard(it * 28_000L, (it + 1) * 28_000L, "Darrow spoke to Sevro about number $it. " + "The ship was quiet and cold that night. ".repeat(8))) } }
+        val c = Guide.context(Place(p2, 2 * 3_600_000L, 8 * 3_600_000L, "Chapter 9", 9, 30, listOf("Red Rising", "Golden Son")), m.story(280_000), 5_000, 600, Guide.Notes(listOf("Kobachi", "Darrow"), "The plot.", listOf("Kobachi" to "A maker."), listOf("Kabatchy" to "Kobachi")))
+        for (x in listOf("Iron Gold by Pierce Brown (Red Rising, book 4)", "part 2 of 2", "25% through this recording", "about 62% through the whole novel", "Chapter 9 (9 of 30", "Golden Son", "\"Kabatchy\" is probably Kobachi", "WIKI NOTES ON KOBACHI", "THE LAST FEW MINUTES")) assertTrue("$x\n$c", x in c)
+        assertTrue("earlier" , c.indexOf("number 3") in 0 until c.indexOf("THE LAST FEW MINUTES")); assertTrue(c.length < 9_000)
+        assertTrue("not heard anything after this place" in Guide.system(true)); assertTrue("Use nothing you know" in Guide.system(false)); assertFalse("ONE RULE" in Guide.system(true, spoil = true))
+    }
+
+    @Test fun talksToBothKindsOfService() = runBlocking {
+        val (u, b) = Assistant.request(setup, "sys", "CONTEXT", listOf(Assistant.Turn(true, "q1"), Assistant.Turn(false, "a1"), Assistant.Turn(true, "q2")))
+        assertEquals("https://api.anthropic.com/v1/messages", u); assertEquals("low", b.getJSONObject("output_config").getString("effort")); assertTrue(b.getInt("max_tokens") >= 4_000)
+        val first = b.getJSONArray("messages").getJSONObject(0).getJSONArray("content"); assertEquals("ephemeral", first.getJSONObject(0).getJSONObject("cache_control").getString("type")); assertEquals("q1", first.getJSONObject(1).getString("text")); assertEquals(3, b.getJSONArray("messages").length()); assertFalse(b.has("temperature"))
+        assertFalse(Assistant.request(setup.copy(model = "claude-3-5-haiku-20241022"), "s", null, listOf(Assistant.Turn(true, "q"))).second.has("output_config"))
+        val s = MockWebServer(); val base = s.url("/v1").toString()
+        s.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\ndata: [DONE]\n\n"))
+        val steps = ArrayList<String>(); assertEquals("Hello", Assistant().talk(Assistant.Setup(base, "k", "m"), "s", "c", listOf(Assistant.Turn(true, "q"))) { steps += it }); assertEquals(listOf("Hel", "Hello"), steps)
+        assertEquals("c\n\nq", JSONObject(s.takeRequest().body.readUtf8()).getJSONArray("messages").getJSONObject(1).getString("content"))
+        s.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"choices":[{"message":{"content":"Plain"}}]}""")); assertEquals("Plain", Assistant().ask(Assistant.Setup(base, "k", "m"), "s", "q"))
+        s.enqueue(MockResponse().setResponseCode(401).setBody("{}")); assertEquals("The AI service didn't accept your key.", runCatching { Assistant().ask(Assistant.Setup(base, "k", "m"), "s", "q") }.exceptionOrNull()!!.message)
+        // Claude's own stream, with thinking in front, reached through a stand-in.
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { c -> c.proceed(c.request().newBuilder().url(s.url("/claude")).build()) }.build(); val claude = Assistant(http)
+        fun ev(o: String) = "event: x\ndata: $o\n\n"
+        s.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream; charset=utf-8").setBody(ev("""{"type":"message_start","message":{}}""") + ev("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}""") + ev("""{"type":"ping"}""") + ev("""{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"He is "}}""") + ev("""{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Kobachi."}}""") + ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""")))
+        assertEquals("He is Kobachi.", claude.ask(setup, "s", "q")); s.takeRequest(); s.takeRequest(); s.takeRequest().let { assertEquals("k", it.getHeader("x-api-key")) }
+        s.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(ev("""{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"""))); assertEquals("The AI service is busy. Try again in a moment.", runCatching { claude.ask(setup, "s", "q") }.exceptionOrNull()!!.message)
+        s.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(ev("""{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"""))); assertTrue(runCatching { claude.ask(setup, "s", "q") }.exceptionOrNull()!!.message!!.contains("ran out of room"))
+        // A model that doesn't know the effort setting is asked again without it.
+        s.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"output_config.effort: not supported"}}""")); s.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(ev("""{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}""")))
+        assertEquals("ok", claude.ask(setup, "s", "q")); s.shutdown()
+    }
+
+    /** The name this was built for, from the real wiki. */
+    @Test fun knowsWhoKabatchyIs() { assumeTrue(System.getenv("ZAPLINE_LIVE") == "1"); runBlocking {
+        val w = Wiki(); val r = w.roster(part2.copy(series = listOf(Series("s", "Red Rising", "4"))))!!
+        assertTrue(r.here.size > 60 && r.all.size > 300)
+        fun who(h: String) = r.meant(h).firstOrNull()
+        assertEquals(listOf("Kobachi", "Lorn au Arcos", "Sevro au Barca", "Lysander au Lune", "Cassius au Bellona", "Lyria of Lagalos", "Dido au Raa", "Kavax au Telemanus"), listOf("Kabatchy", "Lornau Arcos", "Severo", "Lisander", "Cassius", "Liria", "Dido", "Kavaks").map(::who))
+        assertNull(who("Captain")); assertNull(who("Monday")); assertNull(who("Darrell"))
+        val t = w.words(r, "Kobachi")!!; println("KOBACHI PAGE ${t.length} chars"); assertTrue(t.length > 100 && '<' !in t && "Ephraim" in t)
+        assertTrue((w.words(r, "Iron Gold", 6_000)?.length ?: 0).also { println("PLOT $it chars") } > 300)
+        assertEquals(r.all, Wiki.Roster.from(JSONObject(r.json().toString())).all)
+    } }
+
     @Test fun knowsOnlyWhatHasBeenHeard() {
         val b = BookText.plain(story)
         assertEquals(listOf("CHAPTER ONE", "CHAPTER TWO", "CHAPTER THREE"), b.chapters.map { it.first })
@@ -333,7 +391,7 @@ ${"Nobody followed her, and the river was louder than it had any right to be on 
         val at = s.timeOf(t.first)!!; assertTrue("$at", at in 190_000..220_000)
         val again = Memory().apply { totalMs = 600_000; load(JSONObject(m.json().toString())); setText(b) }
         assertEquals(m.wordAt(210_000)!!.toDouble(), again.wordAt(210_000)!!.toDouble(), 15.0)
-        assertTrue(Assistant.aboutPrompt(hail, t, s).let { "blacksmith" in it && "killed" !in it })
+        assertTrue(Guide.context(Place(hail, 1, 2), s, 50_000).let { "Tobias Harker" in it && "blacksmith" in it && "killed" !in it })
     }
 
     @Test fun worksFromTheAudioAloneWithoutAnyText() {

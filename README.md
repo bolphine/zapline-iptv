@@ -99,7 +99,9 @@ Build with `./gradlew assembleStreamRelease` (Zapline IPTV is `assembleIptvRelea
 Audiobooks from a debrid service, with free classics built in, in `books/` (its own app, sharing `core`).
 
 - The catalogue (titles, series, narrators, covers) is Audible's public listing; nothing plays from there. Books play from an audiobook addon link, your TorBox library, magnet links opened with the app, a Torznab indexer you run, or LibriVox. An addon's links are renewed when they run out; with a TorBox key saved, the addon is only needed for searching. **Test** in Settings tries a real search and says what's wrong.
-- **Who's that?** listens back to the last half minute on the phone (Whisper tiny through sherpa-onnx), finds the names, and says who they are from what you've heard so far, never further. With the book's text (EPUB, added by hand, found in the download, or fetched from Project Gutenberg for free classics) it is exact. Fan wikis are one tap away behind a spoiler warning; an AI key is optional.
+- **Who's that?** listens back over the last minute on the phone (Whisper tiny through sherpa-onnx). With an AI key it says where you are, who's in the scene and what odd words mean, catches you up after a break and answers questions. It gets your place, the words heard, and the series' fan wiki (character list, plot, pages), which is how a misheard name is matched to the right one; it's told to stop at your place unless you ask for spoilers. Without a key it finds the names and says who they are from what you've heard. The book's text (EPUB, added by hand, found in the download, or from Project Gutenberg) makes it exact.
+- **Picked for you** and "What are you in the mood for?" ask the same AI for books. Every suggestion is looked up in the catalogue first, so nothing made-up is shown.
+- Every edition is listed, dramatised ones included, and "Your sources" searches your own places for any words.
 - Chapters from M4B/MP3 files or Audnexus, speed per book, sleep timer with fade and shake, bookmarks that keep the words being read, downloads, listening stats, lock screen and Android Auto.
 
 Build with `./gradlew :books:assembleRelease`.
