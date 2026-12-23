@@ -93,3 +93,13 @@ A second Android app built from the same code (`stream` flavour): films and seri
 - Downloads for offline viewing.
 
 Build with `./gradlew assembleStreamRelease` (Zapline IPTV is `assembleIptvRelease`).
+
+## Zapline Books
+
+Audiobooks from a debrid service, with free classics built in, in `books/` (its own app, sharing `core`).
+
+- The catalogue (titles, series, narrators, covers) is Audible's public listing; nothing plays from there. Books play from an audiobook addon link, your TorBox library, magnet links opened with the app, a Torznab indexer you run, or LibriVox.
+- **Who's that?** listens back to the last half minute on the phone (Whisper tiny through sherpa-onnx), finds the names, and says who they are from what you've heard so far, never further. With the book's text (EPUB, added by hand, found in the download, or fetched from Project Gutenberg for free classics) it is exact. Fan wikis are one tap away behind a spoiler warning; an AI key is optional.
+- Chapters from M4B/MP3 files or Audnexus, speed per book, sleep timer with fade and shake, bookmarks that keep the words being read, downloads, listening stats, lock screen and Android Auto.
+
+Build with `./gradlew :books:assembleRelease`.

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Zapline Books: an open book whose pages are sound bars. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFC24B" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M54,40v32M44.5,46v20M63.5,46v20M35,37v31M73,37v31" />
+    <path android:strokeColor="#FFC24B" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M29,74c9,-1 18,0 25,5c7,-5 16,-6 25,-5" />
+</vector>

@@ -1,6 +1,8 @@
 package com.zapline.iptv.stream
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -135,6 +137,52 @@ class TorBox(
             val size = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
             r.request.url.toString() to size
         }
+    }
+
+    // ------------------------------------------------------------------------------------------ the account's own downloads (used by Zapline Books)
+
+    data class Item(val type: String, val id: Long, val name: String, val size: Long, val hash: String?, val ready: Boolean)
+
+    /** Everything in the account: torrents, web downloads and Usenet. */
+    suspend fun library(): List<Item> = kotlinx.coroutines.coroutineScope {
+        listOf("torrents", "webdl", "usenet").map { type ->
+            async {
+                val a = try { get("$api/$type/mylist?limit=1000").optJSONArray("data") } catch (e: TorBoxException) { if (type == "torrents") throw e else null }
+                if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
+                    Item(type, o.optLong("id"), o.optString("name"), o.optLong("size"), o.optString("hash").takeIf { it.length >= 32 }, o.optBoolean("download_present") || o.optBoolean("download_finished") || o.optBoolean("cached"))
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
+    suspend fun addMagnet(magnet: String): Long {
+        val id = post("$api/torrents/createtorrent", mapOf("magnet" to magnet, "seed" to "3", "allow_zip" to "false")).optJSONObject("data")?.let { it.optLong("torrent_id", it.optLong("id", -1)) } ?: -1
+        if (id < 0) throw TorBoxException("TorBox didn't return a download for this torrent.")
+        return id
+    }
+
+    /** The files in a download, waiting for it to finish if need be. */
+    suspend fun waitForFiles(type: String, id: Long, maxWaitMs: Long = 30 * 60_000L, status: (String) -> Unit = {}): List<FilePicker.File> {
+        val start = System.currentTimeMillis(); var wait = 700L
+        while (true) {
+            val item = get("$api/$type/mylist?id=$id&bypass_cache=true").optJSONObject("data") ?: throw TorBoxException("TorBox lost track of this download.")
+            val a = item.optJSONArray("files")
+            if ((item.optBoolean("download_present") || item.optBoolean("download_finished") || item.optBoolean("cached")) && a != null && a.length() > 0)
+                return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { f -> FilePicker.File(f.optInt("id", i), f.optString("name").ifBlank { f.optString("short_name") }, f.optLong("size")) } }
+            val state = item.optString("download_state").lowercase()
+            if (state in terminalStates || state.startsWith("failed")) throw TorBoxException("TorBox couldn't download this ($state).")
+            if (System.currentTimeMillis() - start > maxWaitMs) throw TorBoxException("Still downloading on TorBox. It'll be in your TorBox library when it's done.")
+            val pct = (item.optDouble("progress", 0.0) * 100).toInt().coerceIn(0, 100)
+            status(if (pct > 0) "Downloading on TorBox · $pct%" else "Waiting for TorBox…")
+            delay(wait); wait = minOf(wait * 2, 5_000L)
+        }
+    }
+
+    suspend fun fileUrl(type: String, id: Long, file: Int): String {
+        val param = when (type) { "usenet" -> "usenet_id"; "webdl" -> "web_id"; else -> "torrent_id" }
+        val link = get("$api/$type/requestdl?token=${key()}&$param=$id&file_id=$file&zip_link=false&redirect=false").optString("data")
+        if (!link.startsWith("http")) throw TorBoxException("TorBox didn't give a link for this file.")
+        return link
     }
 
     private suspend fun fileLink(type: String, idParam: String, id: Long, season: Int?, episode: Int?, fileIdx: Int?, maxWaitMs: Long, status: (String) -> Unit): Playable {
