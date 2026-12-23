@@ -132,6 +132,14 @@ class BooksTest {
         s.shutdown()
     }
 
+    /** An addon on the phone is plain http, but its link arrives as https or stremio. */
+    @Test fun takesALocalAddonsLinkInAnyForm() = bust(Bust()) { _, b ->
+        val rest = b.replace("localhost", "127.0.0.1").removePrefix("http://") + "/b"
+        for (l in listOf("http://$rest/manifest.json", "https://$rest/manifest.json", "stremio://$rest/manifest.json", " https://$rest/manifest.json\n", "http://$rest/configure")) {
+            val a = BookAddon(l).load(); assertEquals("http://$rest/manifest.json", a.link); assertEquals(1, a.search("project hail mary weir").size)
+        }
+    }
+
     @Test fun aWorkingAddonWithNoMatchSaysSo() = bust(Bust()) { f, _ -> assertEquals("Bust found nothing for this book.", f.find(radiance).problem); assertNull(f.find(hail).problem) }
 
     @Test fun addonLinksAreRenewed() { val d = Bust(); bust(d) { f, _ ->

@@ -85,7 +85,7 @@ class BooksUiTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         waitFor("welcome") { has("Start listening") }
         shot("01-welcome", 500)
-        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(server.url("/ad/manifest.json").toString())
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(server.url("/ad/manifest.json").toString().replace("http://", "https://"))
         compose.onNodeWithText("Add").performClick()
         waitFor("addon added") { has("✓  localhost", sub = true) || has("✓", sub = true) }
         compose.onNodeWithText("Start listening").performScrollTo().performClick()

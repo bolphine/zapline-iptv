@@ -166,13 +166,20 @@ object Matcher {
 
 /** A Stremio addon that offers audiobooks (its catalogue can be searched, and its streams are the book's files). */
 class BookAddon(link: String, private val http: OkHttpClient = Web.patient) {
-    val base = address(link).removeSuffix("/").removeSuffix("/manifest.json")
+    var base = address(link).removeSuffix("/").removeSuffix("/manifest.json").removeSuffix("/configure"); private set
+    /** The link that worked, to keep. */
+    val link get() = "$base/manifest.json"
     var name = base.substringAfter("://").substringBefore('/'); private set
     private var catalogs: List<Pair<String, String>>? = null
 
     /** Reads what the addon offers; complains when it can't search for books. */
     suspend fun load(): BookAddon {
-        val j = JSONObject(ask("$base/manifest.json", http))
+        val j = JSONObject(try { ask("$base/manifest.json", http) } catch (e: javax.net.ssl.SSLException) {
+            // "Unable to parse TLS packet header": an addon on the home network usually speaks plain http, whatever its link says.
+            if (!base.startsWith("https://") || !local(base.substringAfter("://"))) throw java.io.IOException("The addon's secure connection failed. Check the link.", e)
+            base = "http://" + base.substringAfter("://")
+            ask("$base/manifest.json", http)
+        })
         name = j.str("name") ?: name
         catalogs = j.optJSONArray("catalogs").objects().filter { c ->
             val t = c.optString("type"); val searchable = c.optJSONArray("extra").objects().any { it.optString("name") == "search" } || "search" in c.optJSONArray("extraSupported").strings()
@@ -205,10 +212,10 @@ class BookAddon(link: String, private val http: OkHttpClient = Web.patient) {
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
 
     companion object {
-        /** stremio:// links are https, except to an addon running on this phone or the home network. */
+        /** stremio:// links are https, except to an addon on the home network. One on this phone is always plain http, whatever its link says. */
         fun address(link: String): String = link.trim().let { l ->
-            val rest = l.removePrefix("stremio://"); if (rest == l) return l
-            (if (local(rest)) "http://" else "https://") + rest
+            val rest = l.removePrefix("stremio://")
+            when { rest != l -> (if (local(rest)) "http://" else "https://") + rest; Regex("^https://(localhost|127\\.)").containsMatchIn(l) -> "http://" + l.removePrefix("https://"); else -> l }
         }
         private fun local(rest: String) = Regex("^(localhost|127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)").containsMatchIn(rest)
 

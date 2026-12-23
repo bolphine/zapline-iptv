@@ -206,7 +206,7 @@ class BooksVm(app: Application) : AndroidViewModel(app) {
     fun checkKey() = viewModelScope.launch { account.value = runCatching { g.torbox.account().let { "${it.email} · ${it.planName}" } }.getOrElse { it.message ?: "Couldn't reach TorBox." } }
     fun saveKey(k: String) { g.settings.torboxKey = k; account.value = null; if (k.isNotBlank()) checkKey() }
     /** Adds it if it answers and offers audiobooks. Returns what's wrong, or null. */
-    suspend fun addAddon(link: String): String? { val u = BookAddon.address(link); return runCatching { BookAddon(u).load() }.fold({ g.settings.addons = (g.settings.addons + u).distinct(); testAddon(u); null }, { it.message ?: "That addon didn't answer." }) }
+    suspend fun addAddon(link: String): String? { return runCatching { BookAddon(link).load().link }.fold({ u -> g.settings.addons = (g.settings.addons + u).distinct(); testAddon(u); null }, { it.message ?: "That addon didn't answer." }) }
 
     /** Address → how its last test went. An addon can be running and still not find anything, so a real search is tried. */
     val tests = MutableStateFlow<Map<String, Test>>(emptyMap())
