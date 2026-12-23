@@ -11,12 +11,13 @@ data class Edition(val dramatised: Boolean = false, val part: Int? = null, val o
         private val drama = Regex("(?i)dramati[sz](?:ed|ations?)|graphic ?audio|full[ -]?cast|\\bradio (?:play|drama)|\\baudio drama|[\\[(]GA[\\])]")
         private val whole = Regex("(?i)\\bparts? 1 ?(?:-|–|&|and|to|,) ?\\d|\\b1 ?[-–&] ?\\d{1,2} of \\d")
         private val ofMany = Regex("(?i)(?<!book )(?<!bk )(?<!\\d)(\\d{1,2}) ?of ?(\\d{1,2})(?!\\d)")
+        private val dots = Regex("[._]+"); private val gaps = Regex(" {2,}")
         private val alone = Regex("(?i)\\b(?:part|pt) ?(\\d)\\b")
         /** Words that say which edition is wanted rather than which book. */
         val words = setOf("dramatized", "dramatised", "dramatization", "dramatisation", "adaptation", "graphic", "graphicaudio", "cast", "full", "bbc", "radio", "drama", "part", "pt")
 
         fun of(text: String): Edition {
-            val t = text.replace(Regex("[._]+"), " ").replace(Regex(" {2,}"), " ")
+            val t = text.replace(dots, " ").replace(gaps, " ")
             val d = drama.containsMatchIn(t)
             if (whole.containsMatchIn(t)) return Edition(d)
             ofMany.find(t)?.let { m -> val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt(); if (b in 2..12 && a in 1..b) return Edition(d, a, b) }
@@ -25,12 +26,7 @@ data class Edition(val dramatised: Boolean = false, val part: Int? = null, val o
     }
 }
 
-val Book.edition: Edition get() = Edition.of(title).let { t -> if (t.dramatised || subtitle == null) t else t.copy(dramatised = Edition.of(subtitle).dramatised) }
-/** The title without "(Part 1 of 2) (Dramatized Adaptation)" when that's shown as a label instead. */
-val Book.name: String get() = if (edition.label != null) title.substringBefore(" (").substringBefore(" [").trim().ifEmpty { title } else title
-/** Same for every listing of one recording, wherever it's listed. */
-val Book.editionKey: String get() = Matcher.words(Matcher.short(this)).joinToString(" ") + "|" + authors.firstOrNull()?.let(Matcher::surname).orEmpty() + "|" + edition.dramatised + "|" + (edition.part ?: 0)
-fun Book.sameWork(o: Book) = editionKey.substringBeforeLast('|').substringBeforeLast('|') == o.editionKey.substringBeforeLast('|').substringBeforeLast('|')
+fun Book.sameWork(o: Book) = workKey == o.workKey
 
 /** Puts what several shops list for a search into one list. */
 object Shop {
@@ -38,7 +34,8 @@ object Shop {
     fun wanted(q: String) = Matcher.words(q).filter { it !in Edition.words && it !in setOf("audiobook", "audio", "unabridged") }
 
     /** Has every word that was typed, somewhere in its title, author, reader or series. */
-    fun fits(b: Book, q: String): Boolean { val h = Matcher.words(b.title + " " + b.subtitle.orEmpty() + " " + b.authors.joinToString(" ") + " " + b.narrators.joinToString(" ") + " " + b.series.joinToString(" ") { it.name }); return wanted(q).let { w -> w.isNotEmpty() && w.withIndex().all { (i, x) -> h.any { it == x || (x.length > 2 || i == w.lastIndex) && it.startsWith(x) } } } }
+    fun fits(b: Book, q: String): Boolean = fits(b, wanted(q))
+    fun fits(b: Book, w: List<String>): Boolean = w.isNotEmpty() && w.withIndex().all { (i, x) -> b.allWords.any { it == x || (x.length > 2 || i == w.lastIndex) && it.startsWith(x) } }
 
     /**
      * [main] in the shop's own order, but with the book that was named first and all its editions right behind it;
@@ -46,11 +43,12 @@ object Shop {
      */
     fun merge(q: String, main: List<Book>, more: List<Book> = emptyList()): List<Book> {
         val have = main.map { it.editionKey }.toSet()
-        val all = main + more.filter { fits(it, q) && it.editionKey !in have }
-        val w = wanted(q); val drama = Edition.of(q).dramatised
-        fun named(b: Book): Boolean { val t = Matcher.words(Matcher.short(b)); val by = Matcher.words(b.authors.joinToString(" ")); return t.isNotEmpty() && w.containsAll(t) && w.all { it in t || it in by } }
-        return all.distinctBy { it.editionKey + "|" + it.narrators.firstOrNull() + "|" + it.abridged }.withIndex().sortedWith(compareBy(
-            { if (named(it.value)) 0 else 1 }, { val e = it.value.edition; if (named(it.value) || drama) (if (e.dramatised == drama) 0 else 1) else 0 }, { if (named(it.value)) it.value.edition.part ?: 0 else 0 }, { it.index })).map { it.value }
+        val w = wanted(q); val all = main + more.filter { fits(it, w) && it.editionKey !in have }
+        val drama = Edition.of(q).dramatised
+        fun named(b: Book): Boolean { val t = b.shortWords; return t.isNotEmpty() && w.containsAll(t) && w.all { it in t || it in b.authorWords } }
+        class Row(val b: Book, val i: Int) { val n = named(b); val e = b.edition }
+        return all.distinctBy { it.editionKey + "|" + it.narrators.firstOrNull() + "|" + it.abridged }.mapIndexed { i, b -> Row(b, i) }.sortedWith(compareBy(
+            { if (it.n) 0 else 1 }, { if (it.n || drama) (if (it.e.dramatised == drama) 0 else 1) else 0 }, { if (it.n) it.e.part ?: 0 else 0 }, { it.i })).map { it.b }
     }
 }
 

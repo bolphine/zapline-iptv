@@ -64,7 +64,7 @@ class BooksUiTest {
         org.robolectric.Shadows.shadowOf(ctx as android.app.Application).declareComponentUnbindable(android.content.ComponentName(ctx, PlaybackService::class.java))
         Graph.start(ctx as android.app.Application)
     }
-    @After fun tearDown() { if (::server.isInitialized) server.shutdown() }
+    @After fun tearDown() { if (::scenario.isInitialized) runCatching { scenario.close() }; if (::server.isInitialized) server.shutdown() }
 
     private fun pump(ms: Long) { compose.mainClock.advanceTimeBy(100); ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS) }
     private fun waitFor(what: String, timeout: Long = 45_000, cond: () -> Boolean) {
@@ -102,7 +102,7 @@ class BooksUiTest {
         waitFor("copy found") { has("Ready · Audiobook addon", sub = true) }
         shot("04-book", 4000)
         compose.onNodeWithText("Copies").performClick()
-        waitFor("copies") { has("left out", sub = true) }
+        waitFor("copies") { has("Search your sources yourself") }
         Graph.deck.scope
         compose.onAllNodesWithText("Ready", substring = true).fetchSemanticsNodes()
 
@@ -139,7 +139,7 @@ class BooksUiTest {
         // What the real model heard at this point of the real recording.
         Graph.ear.fake = { _, _ -> "known that you wished it, the entertainment would have been put off, said the prince, who, like a wound up clock, before us as habit, that things he didn't even wish to be believed. Known teeth, well, and what has been decided about Navazil Kiyas this patch, you know everything. What can one say about it, replied the prince in a cold, listless tone. What has been decided, they have decided that Bonaparte has burned his boats, and I believe that we are ready to burn ours. Prince Vasily always spoke languidly, like an actor repeating a stale part. Anapavlovnashia, on the contrary, despite her 40 years, over-flowed with animation" }
         compose.onNodeWithText("Who's that?").performClick()
-        try { waitFor("answer") { Graph.who.asked.value?.known != null } } catch (e: AssertionError) { throw AssertionError("asked: " + Graph.who.asked.value.toString().take(600), e) }
+        try { waitFor("answer") { Graph.who.asked.value?.known != null } } catch (e: AssertionError) { throw AssertionError("asked: " + Graph.who.asked.value?.let { "working=${it.working} name=${it.name} known=${it.known != null} problem=${it.problem} passage=${it.passage?.exact} names=${it.passage?.names?.map { n -> n.first }} text=${it.passage?.text?.take(80)} book=${Graph.shelf.get(war.id)!!.textFile}" }, e) }
         val a = Graph.who.asked.value!!
         assertTrue(a.passage!!.exact)
         Graph.who.pick("Anna Pávlovna"); waitFor("Anna") { Graph.who.asked.value?.known?.name == "Anna Pávlovna" }
@@ -183,7 +183,7 @@ class BooksUiTest {
         println("SHOP RESULTS AFTER ${System.currentTimeMillis() - t} ms")
         waitFor("own places") { has("Your sources · 3") }
         shot("14-search-editions", 3000)
-        compose.onNodeWithText("Dramatised").performClick(); waitFor("dramas") { has("Dramatised · part 1 of 2") && !has("Red Rising") }
+        compose.onAllNodesWithText("Dramatised").onFirst().performClick(); waitFor("dramas") { has("Dramatised · part 1 of 2") && !has("Red Rising") }
         shot("15-search-dramatised", 3000)
         // Picked from the listener's own places: opens as that recording, and plays exactly that copy.
         compose.onNodeWithText("Your sources", substring = true).performClick(); waitFor("list") { has("Iron Gold (Dramatized Adaptation) [Parts 1-2] - Pierce Brown") }

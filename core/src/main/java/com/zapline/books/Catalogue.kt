@@ -37,6 +37,18 @@ data class Book(
     val author get() = authors.joinToString(", ")
     val mainSeries: Series? get() = series.firstOrNull { !it.number.isNullOrBlank() } ?: series.firstOrNull()
     val length: String get() = if (minutes <= 0) "" else if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
+    /** Worked out once: lists and searches ask for these all the time. */
+    val edition: Edition by lazy(LazyThreadSafetyMode.PUBLICATION) { Edition.of(title).let { t -> if (t.dramatised || subtitle == null) t else t.copy(dramatised = Edition.of(subtitle).dramatised) } }
+    /** The title without "(Part 1 of 2) (Dramatized Adaptation)" when that's shown as a label instead. */
+    val name: String by lazy(LazyThreadSafetyMode.PUBLICATION) { if (edition.label != null) title.substringBefore(" (").substringBefore(" [").trim().ifEmpty { title } else title }
+    /** Same for every listing of one recording, wherever it's listed. */
+    val editionKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) { workKey + "|" + edition.dramatised + "|" + (edition.part ?: 0) }
+    val workKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) { shortWords.joinToString(" ") + "|" + authors.firstOrNull()?.let(Matcher::surname).orEmpty() }
+    internal val shortWords: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { Matcher.words(Matcher.short(this)) }
+    internal val authorWords: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { Matcher.words(authors.joinToString(" ")).toSet() }
+    /** Every word it could be searched by. */
+    internal val allWords: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { Matcher.words(title + " " + subtitle.orEmpty() + " " + authors.joinToString(" ") + " " + narrators.joinToString(" ") + " " + series.joinToString(" ") { it.name }).distinct() }
+
     /** Coming out later. */
     fun upcoming(today: String = java.time.LocalDate.now().toString()) = released != null && released > today
 
@@ -104,7 +116,7 @@ class Audible(private val http: OkHttpClient = Web.client, var region: String = 
     private val seen = ConcurrentHashMap<String, Book>()
 
     /** Books met before that fit [text], to show while the shop is still being asked. */
-    fun recall(text: String, n: Int = 12): List<Book> = seen.values.filter { Shop.fits(it, text) }.sortedByDescending { it.ratings }.take(n)
+    fun recall(text: String, n: Int = 12): List<Book> { val w = Shop.wanted(text); return seen.values.filter { Shop.fits(it, w) }.sortedByDescending { it.ratings }.take(n) }
 
     private suspend fun list(path: String, key: String = "products"): List<Book> {
         cache["$region$path"]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.let { return it.second }

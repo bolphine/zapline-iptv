@@ -227,6 +227,32 @@ class BooksTest {
         val odd = Listing.book(copy("Some Fan Drama - Jane Doe [MP3] [64 Kbps]").copy(cover = "http://c"), listOf(plain)); assertEquals("Some Fan Drama", odd.title); assertEquals(listOf("Jane Doe"), odd.authors); assertEquals("http://c", odd.cover)
     }
 
+    /** BusTAudioBooks cuts "[Dramatized Adaptation] [Part 2 of 2]" out of names, and gives a page at a time. */
+    @Test fun findsPartTwoWhateverTheAddonCallsIt() {
+        fun meta(raw: String, i: Int): String { val id = "tbab:" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(JSONObject().put("h", "%040x".format(i)).put("n", raw).toString().toByteArray()); return JSONObject().put("id", id).put("type", "audiobook").put("name", raw.replace(Regex("\\[[^\\]]*\\]"), "").replace(Regex("\\s+"), " ").trim()).put("description", "⚡ Instant · 600 MB").toString() }
+        val one = (listOf("Iron Gold [Dramatized Adaptation] [Part 1 of 2] - Pierce Brown") + (1..11).map { "Iron Gold $it - Pierce Brown [MP3]" }).mapIndexed { i, r -> meta(r, i + 1) }
+        val two = listOf(meta("Iron Gold [Dramatized Adaptation] [Part 2 of 2] - Pierce Brown [M4B]", 99)); val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        val s = MockWebServer(); s.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { val p = request.path!!; return when {
+            p.endsWith("manifest.json") -> MockResponse().setBody("""{"name":"Bust","catalogs":[{"type":"audiobook","id":"s","extra":[{"name":"search"},{"name":"skip"}]}]}""")
+            "/catalog/" in p -> { asked += p.substringAfter("search="); MockResponse().setBody("""{"metas":[${(if ("skip=12" in p) two else one).joinToString(",")}]}""") }
+            else -> MockResponse().setResponseCode(404) } } }
+        val b = s.url("/").toString().trimEnd('/'); val a = BookAddon("$b/manifest.json"); val f = BookFinder(TorBox({ "" }), { false }, { listOf(a) }, { emptyList() }, LibriVox(archive = "$b/ia", librivox = b))
+        runBlocking {
+            assertEquals("Iron Gold [Dramatized Adaptation] [Part 2 of 2] - Pierce Brown [M4B]", f.first(part2).best!!.name)
+            assertEquals(listOf("iron%20gold%20brown.json", "iron%20gold%20brown&skip=12.json"), asked.toList())
+            // The other part was in the same answer: nothing more is asked.
+            assertEquals("Iron Gold [Dramatized Adaptation] [Part 1 of 2] - Pierce Brown", f.first(part1).best!!.name); assertEquals(2, asked.size)
+        }
+        s.shutdown()
+    }
+
+    /** A thousand known books have to be sifted between two letters being typed. */
+    @Test fun siftingIsQuick() {
+        val l = (1..1000).map { iron("Some Title Number $it: A Novel of the Sea (Part ${it % 3 + 1} of 3) [Dramatized Adaptation]", "b$it", "Author ${it % 90} Surname${it % 90}") }
+        Shop.merge("some title", l); val t = System.nanoTime(); repeat(20) { Shop.merge("some title number", l) }; val ms = (System.nanoTime() - t) / 20e6
+        println("SIFTING 1000 BOOKS: %.1f ms".format(ms)); assertTrue("$ms ms", ms < 40)
+    }
+
     /** Answers show as they come, playing starts with the first good one, and the same question isn't sent twice. */
     @Test fun answersArriveAsTheyCome() {
         val hits = java.util.concurrent.atomic.AtomicInteger(); val s = MockWebServer()

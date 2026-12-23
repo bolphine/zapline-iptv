@@ -171,7 +171,9 @@ private fun Shelfie(s: Shelved, onClick: () -> Unit) {
 fun SearchScreen(vm: BooksVm) {
     val st by vm.search.collectAsState()
     var q by remember { mutableStateOf(st.q) }
-    LaunchedEffect(st.q) { if (st.q != q) q = st.q }
+    // Only words that came from somewhere else are put in the box: following the search itself would undo fast typing.
+    val put by vm.put.collectAsState(); var had by rememberSaveable { mutableIntStateOf(put.first) }
+    LaunchedEffect(put) { if (put.first != had) { had = put.first; q = put.second } }
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = Under)) {
         item(key = "field") {
             Text("Search", Modifier.padding(start = 20.dp, top = 14.dp, bottom = 14.dp), style = MaterialTheme.typography.headlineMedium)
@@ -207,6 +209,7 @@ fun SearchScreen(vm: BooksVm) {
                 else {
                     m.waiting.firstOrNull()?.let { w -> item(key = "wait") { Note("Asking $w…", Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) } }
                     items(m.copies, key = { "c" + it.key }) { c -> CopyRow(c) { vm.take(c) } }
+                    if (m.copies.size >= 9 * st.minePages && m.waiting.isEmpty()) item(key = "moremine") { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { Pick("Show more") { vm.moreMine() } } }
                     if (m.copies.isEmpty() && m.waiting.isEmpty()) item { Empty("Nothing in your sources for “${q.trim()}”", m.notes.firstOrNull() ?: "Try fewer words, or just the title.") }
                 }
             }

@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
         when (i.action) {
             Intent.ACTION_VIEW -> i.dataString?.let(vm::arrived)
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let(vm::arrived)
-            "android.media.action.MEDIA_PLAY_FROM_SEARCH" -> i.getStringExtra(SearchManager.QUERY).let { q -> if (q.isNullOrBlank()) Graph.deck.resumeLast() else vm.find(q, true) }
+            "android.media.action.MEDIA_PLAY_FROM_SEARCH" -> i.getStringExtra(SearchManager.QUERY).let { q -> if (q.isNullOrBlank()) Graph.deck.resumeLast() else vm.arrived(q) }
         }
     }
 
