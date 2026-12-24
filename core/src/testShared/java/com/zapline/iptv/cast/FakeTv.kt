@@ -21,6 +21,8 @@ class FakeTv(private val lengthMs: Long = 100_000, private val openMs: Long = 30
     val asked = CopyOnWriteArrayList<String>()
     /** What it fetched: address, code, bytes read. */
     val fetched = CopyOnWriteArrayList<Triple<String, Int, Int>>()
+    /** The sound and subtitle tracks it was shown in the film it has. */
+    @Volatile var tracks: com.zapline.iptv.media.FileTracks? = null
     @Volatile var film: String? = null; @Volatile var about: String = ""; @Volatile var volume = 10
     @Volatile private var state = "NO_MEDIA_PRESENT"; private var base = 0L; private var since = 0L; private var ready = 0L
     private val http = OkHttpClient(); private val server = MockWebServer()
@@ -68,7 +70,7 @@ class FakeTv(private val lengthMs: Long = 100_000, private val openMs: Long = 30
             "SetAVTransportURI" -> { val m = arg(b, "CurrentURIMetaData"); val u = arg(b, "CurrentURI")
                 if ("<DIDL-Lite" !in m || "protocolInfo=\"http-get:*:video/" !in m) return no(714, "Illegal MIME-Type")
                 about = m
-                try { fetch(u, "bytes=0-99") } catch (e: Exception) { return no(716, "Resource not found") }
+                try { tracks = com.zapline.iptv.media.FileTracks.read(com.zapline.iptv.media.MemoryByteSource(fetch(u, "bytes=0-65535").toByteArray(Charsets.ISO_8859_1))) } catch (e: Exception) { return no(716, "Resource not found") }
                 Regex("<sec:CaptionInfo [^>]*>(.*?)</sec:CaptionInfo>").find(m)?.let { fetch(it.groupValues[1], null) }
                 film = u; base = 0; state = "STOPPED"; ok(a) }
             "Play" -> { if (film == null) return no(701, "Transition not available"); if (s == "PAUSED_PLAYBACK") { since = now; state = "PLAYING" } else if (s != "PLAYING") { ready = now + openMs; state = "TRANSITIONING" }; ok(a) }

@@ -30,6 +30,8 @@ import com.zapline.iptv.data.Prefs
 import com.zapline.iptv.data.Programme
 import com.zapline.iptv.data.XtreamAuth
 import com.zapline.iptv.lang.ChannelNames
+import com.zapline.iptv.media.FileTrack
+import com.zapline.iptv.media.FileTracks
 import com.zapline.iptv.model.Channel
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -319,9 +321,9 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             .setSeekForwardIncrementMs(10_000)
             .build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguage(isoLang(prefs.audioLang))
+            .setPreferredAudioLanguage(wanted())
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !prefs.subtitlesOn)
-            .setPreferredTextLanguage("en")
+            .setPreferredTextLanguage(wanted() ?: "en")
             .setSelectUndeterminedTextLanguage(true)
             .apply { if (saverActive) setMaxVideoSize(1280, 720).setMaxVideoBitrate(3_000_000) }
             .build()
@@ -578,6 +580,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     private fun start(original: Channel) {
         error = null
         resolveJob?.cancel()
+        tracksApplied = false; foreign = false
         val r = PlaybackHooks.resolver
         if (r != null && r.handles(original.url)) { startHooked(r, original); return }
         resolved = null
@@ -643,13 +646,15 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 fetchingLink = false
                 val n = e.variants.size
                 val msg = ex.message ?: "Couldn't get this version."
-                if (variantIndex + 1 < n) {
-                    status = "$msg Trying the next one…"
+                val out = ex is PlaybackHooks.NoMore
+                if (variantIndex + 1 < n && !out) {
+                    lastFail = msg; status = "$msg Trying the next one…"
                     playVariant(variantIndex + 1)
-                } else { status = null; castFailed?.invoke(msg); error = msg + if (n > 1) "\nTried all $n versions." else "" }
+                } else { status = null; castFailed?.invoke(msg); error = (if (out) lastFail ?: msg else msg) + (if (out) variantIndex else n).let { k -> if (k > 1) "\nTried all $k versions." else "" }; lastFail = null }
             }
         }
     }
+    private var lastFail: String? = null
 
     private var lateKey: String? = null
 
@@ -672,30 +677,47 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             var tries = 0
             while (player?.currentTracks?.isEmpty != false && tries++ < 40) kotlinx.coroutines.delay(300)
             val pref = PlaybackHooks.extras?.tracks(e)
-            val on = pref?.subtitles ?: prefs.subtitlesOn
+            val on = pref?.subtitles ?: (prefs.subtitlesOn || foreign)
             if (on && !hasOwnSubtitles(pref?.subLang)) selectExternal(list.indexOfFirst { pref?.subLang != null && it.lang == pref.subLang }.coerceAtLeast(0), remember = false)
         }
     }
 
     private fun hasOwnSubtitles(lang: String?): Boolean {
-        val want = lang?.take(2) ?: "en"
+        val want = lang?.take(2) ?: wanted() ?: "en"
         return player?.currentTracks?.groups?.any { g -> g.type == C.TRACK_TYPE_TEXT && (0 until g.length).any { i ->
             val f = g.getTrackFormat(i)
             g.isTrackSupported(i) && f.selectionFlags and C.SELECTION_FLAG_FORCED == 0 && (f.language == null || f.language!!.startsWith(want))
         } } == true
     }
 
-    /** The show's audio and subtitle choices from last time. */
+    /** The language to watch in: English unless the settings say otherwise. Null: whatever the file starts with. */
+    private fun wanted(): String? = PlaybackHooks.extras?.language ?: isoLang(prefs.audioLang)
+
+    private fun asFileTrack(i: Int, o: TrackOption): FileTrack { val f = o.group.getTrackFormat(o.index); return FileTrack(i.toLong(), FileTrack.Kind.AUDIO, f.language.orEmpty(), f.label.orEmpty(), "", f.channelCount.coerceAtLeast(0), f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0, false, f.roleFlags and (C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO) != 0) }
+
+    /** What's spoken isn't the language wanted, as far as the file says. */
+    private var foreign = false
+
+    /** The show's audio and subtitle choices from last time, and otherwise the right language. */
     private fun applyRemembered() {
-        if (tracksApplied || !hooked) return
+        if (tracksApplied || !hooked && !isVod) return
         tracksApplied = true
         val e = entry ?: return
-        val t = PlaybackHooks.extras?.tracks(e) ?: return
         val p = player ?: return
+        foreign = applyAudio(p, PlaybackHooks.extras?.takeIf { hooked }?.tracks(e)).let { it.isNotEmpty() && wanted() != null && it != wanted() }
+        // Not in the language wanted: read along, unless that was turned off.
+        val t = PlaybackHooks.extras?.takeIf { hooked }?.tracks(e) ?: PlaybackHooks.Tracks()
+        if (t.subtitles == null && !prefs.subtitlesOn && extSel < 0 && foreign && hasOwnSubtitles(null)) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         t.subtitles?.let { on -> if (extSel < 0) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !(on && hasOwnSubtitles(t.subLang))).build() }
+    }
+
+    /** Starts with the right sound track, and says which language that is ("" when the file doesn't). */
+    private fun applyAudio(p: ExoPlayer, t: PlaybackHooks.Tracks?): String {
         val tracks = audioTracks()
-        val pick = tracks.firstOrNull { t.audioLabel != null && it.label == t.audioLabel } ?: tracks.firstOrNull { t.audioLang != null && it.group.getTrackFormat(it.index).language == t.audioLang }
+        val pick = tracks.firstOrNull { t?.audioLabel != null && it.label == t.audioLabel }
+            ?: (if (t?.audioLang == null && wanted() == null) null else FileTracks.best(tracks.mapIndexed(::asFileTrack), tracks.indexOfFirst { it.selected }.toLong(), t?.audioLabel, t?.audioLang, wanted())?.let { tracks[it.id.toInt()] })
         if (pick != null && !pick.selected) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(pick.group.mediaTrackGroup, pick.index)).build()
+        return (pick ?: tracks.firstOrNull { it.selected })?.let { asFileTrack(0, it).tongue }.orEmpty()
     }
 
     private fun remember(change: (PlaybackHooks.Tracks) -> PlaybackHooks.Tracks) {

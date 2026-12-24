@@ -196,15 +196,32 @@ class StremioAddon(val manifestUrl: String, private val http: OkHttpClient = Tor
                 Regex("\\[[A-Z]{2,3}\\+\\]|⚡|instant|\\bcached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> true
                 else -> null
             }
+            val spoken = spokenIn(text)
             val url = o.str("url")
             val hash = o.str("infoHash")
             val headers = hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } } ?: emptyMap()
             when {
                 url != null && url.startsWith("http") -> Source(releaseName, sizeBytes = size, seeders = seeds, cached = cachedMark, kind = Source.Kind.DIRECT, url = url,
-                    origin = addon, headers = headers)
-                hash != null -> Source(releaseName, sizeBytes = size, seeders = seeds, kind = Source.Kind.TORRENT, hash = hash, fileIdx = o.optInt("fileIdx", -1).takeIf { it >= 0 }, origin = addon)
+                    origin = addon, headers = headers, spoken = spoken)
+                hash != null -> Source(releaseName, sizeBytes = size, seeders = seeds, kind = Source.Kind.TORRENT, hash = hash, fileIdx = o.optInt("fileIdx", -1).takeIf { it >= 0 }, origin = addon, spoken = spoken)
                 else -> null
             }
+        }
+
+        private val flags = mapOf("GB" to "en", "US" to "en", "AU" to "en", "IT" to "it", "FR" to "fr", "DE" to "de", "ES" to "es", "MX" to "es", "AR" to "es", "PT" to "pt", "BR" to "pt", "RU" to "ru", "UA" to "uk", "IN" to "hi", "JP" to "ja", "KR" to "ko", "CN" to "zh", "TW" to "zh", "HK" to "zh",
+            "PL" to "pl", "NL" to "nl", "TR" to "tr", "SA" to "ar", "CZ" to "cs", "HU" to "hu", "SE" to "sv", "DK" to "da", "NO" to "no", "FI" to "fi", "TH" to "th", "GR" to "el", "RO" to "ro", "IL" to "he", "VN" to "vi", "ID" to "id")
+
+        /** The languages an addon lists next to a file: as flags (Torrentio, Comet) or by name after a globe (MediaFusion). */
+        fun spokenIn(text: String): Set<String> {
+            val out = LinkedHashSet<String>()
+            for (l in text.lines()) {
+                // A line about subtitles says nothing about the sound.
+                if (Regex("(?i)\\bsub(s|titles?)?\\b|💬|📝").containsMatchIn(l)) continue
+                Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").findAll(l).forEach { m -> val c = m.value.codePoints().toArray().map { 'A' + (it - 0x1F1E6) }.joinToString(""); flags[c]?.let { out += it } }
+                if (Regex("🌐|🗣|🔊|🎙").containsMatchIn(l)) l.split(Regex("[+/,|·•&]|🌐|🗣️?|🔊|🎙️?")).forEach { w -> com.zapline.iptv.media.Languages3.named(w)?.let { out += it } }
+                if (Regex("(?i)\\b(multi|dual)[ -]?audio\\b|🌐.*\\bmulti\\b").containsMatchIn(l)) out += MULTI
+            }
+            return out
         }
 
         fun sizeFrom(text: String): Long {

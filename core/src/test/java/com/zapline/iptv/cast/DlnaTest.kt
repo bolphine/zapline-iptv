@@ -86,6 +86,19 @@ class DlnaTest {
         val (t, l) = tv(); l.open(film()); l.wait("on") { it.state == TvSession.State.PLAYING }; t.close(); l.wait("lost", 40_000) { it.state == TvSession.State.LOST && !it.wrongFile }
     }
 
+    @Test fun englishFirstThenWhatTheTvKnows() {
+        fun s(t: String, cached: Boolean = true, spoken: Set<String> = emptySet()) = Source(t, hash = t, cached = cached, seeders = 50, kind = Source.Kind.TORRENT, spoken = spoken)
+        val ita = s("Film.2024.iTA.2160p.WEB-DL.DDP5.1.H265-A"); val dub = s("Film.2024.2160p.WEB-DL.DDP5.1.H265-B", spoken = setOf("hi")); val eng = s("Film.2024.1080p.BluRay.TrueHD.7.1.x264-C"); val slow = s("Film.2024.1080p.WEB-DL.AAC-D", cached = false)
+        val multi = s("Film.2024.MULTi.1080p.WEB-DL.AAC-E"); val rules = com.zapline.iptv.stream.PickRules()
+        assertEquals(eng, Picker.forTv(listOf(ita, dub, eng))); assertEquals(ita, Picker.forTv(listOf(ita, dub)))
+        assertEquals(listOf(eng, slow, ita, dub).map { it.key }.toSet(), Picker.usable(listOf(ita, dub, eng, slow), rules).map { it.key }.toSet())
+        assertEquals(listOf(eng, slow), Picker.usable(listOf(ita, dub, eng, slow), rules).take(2)); assertEquals(multi, Picker.usable(listOf(ita, slow, multi), rules).first())
+        assertEquals(slow, Picker.plainerForTv(listOf(ita, eng, slow), setOf(eng.key))); assertTrue(dub.label(), "Hindi" in dub.label()); assertTrue("Several languages" in multi.label()); assertTrue("anguage" !in eng.label())
+        val say = com.zapline.iptv.stream.StremioAddon.Companion::spokenIn
+        assertEquals(setOf("en", "hi"), say("📂 Film.2024.1080p\n💾 6 GB 👤 4\n🌐 English + Hindi\n🔗 Site")); assertEquals(setOf("it"), say("Film 2024\n👤 4 💾 2 GB\n🇮🇹"))
+        assertEquals(null, s("Film.1080p", spoken = say("Film\nMulti Audio / 🇮🇹 / 🇪🇸")).speaks("en")); assertEquals(true, s("Film.1080p", spoken = say("🇬🇧/🇫🇷")).speaks("en")); assertEquals(emptySet<String>(), say("Film.2024.1080p\nMulti Subs 🇮🇹"))
+    }
+
     @Test fun picksAVersionTheTvKnows() {
         fun s(t: String) = Source(t, hash = t, cached = true, kind = Source.Kind.TORRENT)
         val dv = s("Film.2024.2160p.WEB-DL.DV.HEVC.DDP5.1-A"); val hd = s("Film.2024.2160p.BluRay.REMUX.HEVC.TrueHD.7.1-B"); val dts = s("Film.2024.2160p.BluRay.HDR.DTS-HD.MA.5.1.x265-C")

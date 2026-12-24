@@ -42,6 +42,9 @@ class TvSession(val tv: Tv, private val speed: Double = 1.0, private val now: ()
     /** Something else is coming: stop reporting on what's on now. */
     fun leave(title: String, startMs: Long) { watch?.cancel(); seeking?.cancel(); target = null; flow.value = Status(State.LOADING, startMs, 0, null, title) }
 
+    /** After [leave], when nothing else came: the film from before is still on, so report on it again. */
+    fun back(s: Status) { watch?.cancel(); flow.value = s; watch = scope.launch { try { follow(0) } catch (e: CancellationException) { throw e } catch (e: Exception) { fail(e) } } }
+
     fun open(f: Dlna.Film, startMs: Long = 0) {
         watch?.cancel(); seeking?.cancel(); film = f; target = null
         flow.value = Status(State.LOADING, startMs, 0, null, f.title)

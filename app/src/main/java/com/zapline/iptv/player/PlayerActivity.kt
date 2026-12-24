@@ -31,7 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Panel { NONE, SETTINGS, CHANNELS, MATCH, PICK_SECOND, KEYPAD, CAST }
+enum class Panel { NONE, SETTINGS, CHANNELS, MATCH, PICK_SECOND, KEYPAD, CAST, TV_AUDIO, TV_SUBTITLES, TV_VERSION }
 
 /** Everything the player UI reads and the actions it can take. */
 class PlayerHost(val prefs: Prefs, val main: Pane, private val newPane: (Int) -> Pane) {

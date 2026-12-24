@@ -30,6 +30,9 @@ object PlaybackHooks {
     /** A segment to offer skipping: label ("Skip intro") and its range in ms. */
     data class Skip(val label: String, val startMs: Long, val endMs: Long)
 
+    /** There are fewer versions than there were places for them. */
+    class NoMore(message: String) : IllegalStateException(message)
+
     interface Resolver {
         fun handles(url: String): Boolean
         /** Fetches the real link for [ch] (one version of [entry]); [status] shows progress. Throws with a readable message on failure. */
@@ -58,6 +61,8 @@ object PlaybackHooks {
         val autoLighter: Boolean get() = false
         /** Connection speed seen while playing. */
         fun measured(mbps: Double) {}
+        /** The language to start films in (ISO 639-1), when this library has its own setting. */
+        val language: String? get() = null
         fun tracks(entry: PlayEntry): Tracks? = null
         fun rememberTracks(entry: PlayEntry, t: Tracks) {}
         fun about(entry: PlayEntry): About? = null
@@ -69,6 +74,10 @@ object PlaybackHooks {
         fun subtitle(entry: PlayEntry): String? = null
         /** Label for a version in the versions list. */
         fun versionLabel(entry: PlayEntry, ch: Channel): String? = null
+        /** The version's full name, to tell alike ones apart. */
+        fun versionDetail(entry: PlayEntry, ch: Channel): String? = null
+        /** What a TV's own player may not manage in it. */
+        fun tvNote(entry: PlayEntry, ch: Channel): String? = null
     }
 
     @Volatile var resolver: Resolver? = null

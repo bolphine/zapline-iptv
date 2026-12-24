@@ -830,12 +830,12 @@ private fun CastingOverlay(host: PlayerHost, actions: PlayerActions) {
                 }
                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill("Retry", accent = true) { host.retryCast() }
-                    if ((e?.variants?.size ?: 0) > 1) Pill("Try another version") { pane.cycleVersion() }
+                    if ((e?.variants?.size ?: 0) > 1) Pill("Try another version") { if (live) pane.cycleVersion() else host.panel = Panel.TV_VERSION }
                 }
             }
             if (!live && c.durationMs > 0) TvTimeline(c, Modifier.padding(top = 20.dp).widthIn(max = 520.dp))
             if (!live && e != null) PlaybackHooks.extras?.takeIf { pane.hooked }?.skipAt(e, c.positionMs, c.durationMs)?.let { s -> Spacer(Modifier.height(8.dp)); Pill(s.label) { c.seekTo(s.endMs) } }
-            Row(Modifier.padding(top = 26.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (live && pane.items.size > 1) RoundButton(Icons.Default.SkipPrevious, "Previous channel", 52.dp) { pane.step(-1) }
                 if (!live) RoundButton(Icons.Default.Replay10, "Back 10 seconds", 52.dp) { c.seekBy(-10_000) }
                 RoundButton(
@@ -846,21 +846,18 @@ private fun CastingOverlay(host: PlayerHost, actions: PlayerActions) {
                 if (!live && e != null && remember(e.key) { pane.items.getOrNull(pane.index + 1)?.let { TvLink.follows(e, it) } == true }) RoundButton(Icons.Default.SkipNext, "Next episode", 52.dp) { pane.step(1) }
                 if (live && pane.items.size > 1) RoundButton(Icons.Default.SkipNext, "Next channel", 52.dp) { pane.step(1) }
             }
-            Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { c.setVolumeStep(false) }) { Icon(Icons.AutoMirrored.Filled.VolumeDown, "TV volume down", tint = OnVideo) }
                 IconButton(onClick = { c.setVolumeStep(true) }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "TV volume up", tint = OnVideo) }
-                if (c.onTv && pane.hooked && e != null) {
-                    var on by remember(e.key) { mutableStateOf(TvLink.subtitlesOn(e)) }
-                    IconButton(onClick = { on = !on; TvLink.setSubtitles(on) }) { Icon(Icons.Default.ClosedCaption, if (on) "Turn subtitles off on the TV" else "Turn subtitles on on the TV", tint = if (on) Palette.Tally else OnVideo) }
-                }
                 if (live && pane.items.size > 1) {
                     IconButton(onClick = { host.panel = Panel.KEYPAD }) { Icon(Icons.Default.Dialpad, "Channel number", tint = OnVideo) }
                     IconButton(onClick = { host.panel = Panel.CHANNELS }) { Icon(Icons.AutoMirrored.Filled.List, "Channel list", tint = OnVideo) }
                 }
             }
-            pane.entry?.let { en -> pane.channel?.let { ch -> PlaybackHooks.extras?.takeIf { pane.hooked && !live }?.versionLabel(en, ch) } }?.let { Text(it, Modifier.padding(top = 6.dp), color = OnVideoMuted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (!live && (e?.variants?.size ?: 0) > 1 && c.state != Caster.State.ERROR) Pill("Another version") { pane.cycleVersion() }; Pill("Stop casting") { c.disconnect() } }
+            if (!live && e != null) TvChoices(host, pane, c.onTv)
+            if (c.onTv) TvLink.notice?.let { Text(it, Modifier.padding(top = 12.dp).widthIn(max = 420.dp), color = Palette.TallyText, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center) }
+            Spacer(Modifier.height(16.dp))
+            Pill("Stop casting") { c.disconnect() }
             if (!live) Text("The film goes to the TV through this phone. Keep it on Wi-Fi; you can lock it or use other apps.", Modifier.padding(top = 14.dp).widthIn(max = 420.dp), color = OnVideoMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
     }
@@ -1423,6 +1420,7 @@ private fun PanelHost(host: PlayerHost, actions: PlayerActions, portrait: Boolea
             Panel.MATCH -> MatchPanel(host, actions)
             Panel.KEYPAD -> KeypadPanel(host)
             Panel.CAST -> CastPanel(host)
+            Panel.TV_AUDIO, Panel.TV_SUBTITLES, Panel.TV_VERSION -> TvPanel(host, host.panel)
             Panel.NONE -> {}
         }
     }
@@ -1499,7 +1497,7 @@ private fun KeypadPanel(host: PlayerHost) {
 }
 
 @Composable
-private fun PanelTitle(title: String, onClose: () -> Unit) {
+internal fun PanelTitle(title: String, onClose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
         IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close", tint = Palette.Muted) }

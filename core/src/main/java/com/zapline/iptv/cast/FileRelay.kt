@@ -1,5 +1,7 @@
 package com.zapline.iptv.cast
 
+import com.zapline.iptv.media.ByteSource
+import com.zapline.iptv.media.Patch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -9,7 +11,7 @@ import java.io.OutputStream
 import java.io.RandomAccessFile
 
 /**
- * Passes one film from the internet (or the phone's storage) to a TV, untouched. Why not give the TV the link itself:
+ * Passes one film from the internet (or the phone's storage) to a TV, untouched but for [patches]. Why not give the TV the link itself:
  * TVs often can't open https links or ones that redirect, debrid links run out part-way through a long evening, and a
  * server that hangs up while the film is paused would end it. Here the TV only ever sees one address that keeps working.
  */
@@ -28,6 +30,21 @@ class FileRelay(
     @Volatile var ending = "mkv"; private set
     @Volatile var subtitles: ByteArray? = null
     @Volatile var subtitlesUrl: String? = null
+    /** What the TV is shown differently from the file: which tracks it has. */
+    @Volatile var patches: List<Patch> = emptyList()
+    private var front = ByteArray(0)
+
+    /** For looking into the file, through the same link. */
+    fun source(): ByteSource = object : ByteSource() {
+        override val size: Long get() = this@FileRelay.size.takeIf { it > 0 } ?: -1
+        override fun fetch(pos: Long, len: Int): ByteArray {
+            if (pos == 0L && front.size == len) return front
+            val end = if (size > 0) minOf(size, pos + len) else pos + len; if (end <= pos) return ByteArray(0)
+            val p = openFresh(pos, end - 1); if (p.from != pos) { p.close(); throw IOException("The server can't start part-way.") }
+            return fill(p, (end - pos).toInt())
+        }
+    }
+    private fun fill(p: Part, want: Int): ByteArray { val b = ByteArray(want); var n = 0; try { while (n < want) { val k = p.body.read(b, n, want - n); if (k < 0) break; n += k } } finally { p.close() }; return if (n == want) b else b.copyOf(n) }
 
     private class Part(val code: Int, val from: Long, val total: Long, val body: InputStream, val close: () -> Unit)
     class Refused(val code: Int) : IOException(when (code) { 401, 403, 404, 410 -> "The link has run out."; else -> "The server answered with an error ($code)." })
@@ -53,8 +70,7 @@ class FileRelay(
 
     /** Checks the link works and what kind of file it is, before the TV is asked to open it. */
     fun look(): FileRelay {
-        val p = openFresh(0, 1023); val b = ByteArray(1024); var n = 0
-        try { while (n < b.size) { val k = p.body.read(b, n, b.size - n); if (k < 0) break; n += k } } finally { p.close() }
+        val p = openFresh(0, FRONT - 1L); val b = fill(p, FRONT); val n = b.size; front = b
         size = p.total.coerceAtLeast(0)
         fun at(i: Int, s: String) = n >= i + s.length && s.indices.all { b[i + it] == s[it].code.toByte() }
         val (t, e) = when {
@@ -102,6 +118,7 @@ class FileRelay(
                         val q = p ?: openFresh(pos, if (end >= 0) end else null).also { p = it; if (it.from != pos) throw IOException("The server can't carry on from the middle.") }
                         val b = ByteArray(CHUNK); val n = q.body.read(b, 0, if (end >= 0) minOf(CHUNK.toLong(), end - pos + 1).toInt() else CHUNK)
                         if (n < 0) { if (end < 0) break; throw IOException("ended early") }
+                        Patch.apply(patches, b, n, pos)
                         pos += n; fails = 0
                         synchronized(lock) {
                             ready.addLast(if (n == CHUNK) b else b.copyOf(n)); lock.notifyAll()
@@ -128,5 +145,5 @@ class FileRelay(
         } finally { synchronized(lock) { gone = true; ready.clear(); lock.notifyAll() }; reader.interrupt() }
     }
 
-    private companion object { const val CHUNK = 128 * 1024; const val AHEAD = 192 }   // 24 MB
+    private companion object { const val CHUNK = 128 * 1024; const val AHEAD = 192; const val FRONT = 64 * 1024 }   // 24 MB
 }

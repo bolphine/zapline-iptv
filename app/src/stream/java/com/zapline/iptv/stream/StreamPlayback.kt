@@ -34,7 +34,7 @@ class StreamPlayback(
     companion object {
         const val SCHEME = "zstream:"
         fun entryKey(t: Target) = "vod|stream|${t.key}"
-        private const val DEFAULT_SLOTS = 6
+        private const val DEFAULT_SLOTS = 12
 
         // Kept for as long as the app is, not per screen: a series on the TV carries on after the app has been closed and opened again.
         private val targets = ConcurrentHashMap<String, Target>()
@@ -51,7 +51,7 @@ class StreamPlayback(
         val key = entryKey(t)
         if (!keepPin) pinned.remove(t.key)
         targets[key] = t
-        val n = known?.usable?.size?.coerceIn(1, 12) ?: DEFAULT_SLOTS
+        val n = known?.usable?.size?.coerceIn(1, 20) ?: DEFAULT_SLOTS
         val ep = t.episode
         val name = if (ep != null) "${t.title.name} · ${ep.code} · ${ep.name}" else t.title.name
         return PlayEntry(key, name, (0 until n).map { i -> Channel(name = "Source ${i + 1}", url = "$SCHEME${t.key}#$i", group = t.title.name, logo = t.title.poster) })
@@ -85,7 +85,7 @@ class StreamPlayback(
         if (slot == 0 && pinned[t.key] == null) status("Finding the best version…")
         val list = sourcesFor(t)
         if (list.isEmpty()) throw IllegalStateException(engine.peek(t)?.problem() ?: "No sources found for this.")
-        val src = list.getOrNull(slot) ?: throw IllegalStateException("No more sources to try.")
+        val src = list.getOrNull(slot) ?: throw PlaybackHooks.NoMore("No more sources to try.")
         bg.launch { loadSkips(t) }
         status(if (src.instant) "Starting ${src.release.resolutionLabel.ifEmpty { "it" }}…" else "Getting it ready…")
         val link = engine.link(src, t) { status(it) }
@@ -182,7 +182,7 @@ class StreamPlayback(
         // One picked by hand, or already downloaded, is what was asked for.
         if (tried.isEmpty() && (pinned[t.key] != null || downloads?.localFile(t.key) != null)) return null
         val list = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { sourcesFor(t) } }.getOrNull()?.take(entry.variants.size) ?: return null
-        val pick = if (tried.isEmpty()) Picker.forTv(list) else Picker.plainerForTv(list, tried.mapNotNull { list.getOrNull(it)?.key }.toSet())
+        val pick = if (tried.isEmpty()) Picker.forTv(list, settings.language) else Picker.plainerForTv(list, tried.mapNotNull { list.getOrNull(it)?.key }.toSet(), settings.language)
         return pick?.let { p -> list.indexOfFirst { it.key == p.key } }?.takeIf { it > 0 || tried.isNotEmpty() }
     }
 
@@ -191,7 +191,7 @@ class StreamPlayback(
         val slot = slotOf(ch.url)
         val list = pinned[t.key] ?: engine.peek(t)?.usable ?: return null
         val now = list.getOrNull(slot) ?: return null
-        val pick = Picker.lighter(now, list) ?: return null
+        val pick = Picker.lighter(now, list, settings.language) ?: return null
         return list.indexOfFirst { it.key == pick.key }.takeIf { it in entry.variants.indices }
     }
 
@@ -201,6 +201,7 @@ class StreamPlayback(
         settings.measuredMbps = if (old <= 0f) mbps.toFloat() else if (mbps > old) (old * 0.4f + mbps.toFloat() * 0.6f) else (old * 0.85f + mbps.toFloat() * 0.15f)
     }
 
+    override val language: String get() = settings.language
     override fun tracks(entry: PlayEntry) = targets[entry.key]?.let { settings.tracks(it.title.id) }
     override fun rememberTracks(entry: PlayEntry, t: PlaybackHooks.Tracks) { targets[entry.key]?.let { settings.saveTracks(it.title.id, t) } }
 
@@ -213,10 +214,14 @@ class StreamPlayback(
 
     override fun subtitle(entry: PlayEntry): String? = targets[entry.key]?.episode?.let { "${it.code} · ${it.name}" }
 
-    override fun versionLabel(entry: PlayEntry, ch: Channel): String? {
-        val t = targets[entry.key] ?: return null
-        val slot = slotOf(ch.url)
-        val src = playedSource[entry.key + "#" + slot] ?: (pinned[t.key] ?: engine.peek(t)?.usable)?.getOrNull(slot) ?: return null
-        return "${src.label()}  ·  ${src.availability()}"
+    private fun known(entry: PlayEntry, ch: Channel): Source? {
+        val t = targets[entry.key] ?: return null; val slot = slotOf(ch.url)
+        return playedSource[entry.key + "#" + slot] ?: (pinned[t.key] ?: engine.peek(t)?.usable)?.getOrNull(slot)
     }
+    /** The file on the phone, which takes the first place when there is one. */
+    private fun kept(entry: PlayEntry, ch: Channel) = targets[entry.key]?.takeIf { slotOf(ch.url) == 0 && downloads?.localFile(it.key) != null }?.let { downloads?.find(it.key) }
+
+    override fun versionLabel(entry: PlayEntry, ch: Channel): String? = kept(entry, ch)?.let { "Downloaded  ·  ${it.label}" } ?: known(entry, ch)?.let { "${it.label()}  ·  ${it.availability()}" }
+    override fun versionDetail(entry: PlayEntry, ch: Channel): String? = if (kept(entry, ch) != null) null else known(entry, ch)?.title?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
+    override fun tvNote(entry: PlayEntry, ch: Channel): String? = if (kept(entry, ch) != null) null else known(entry, ch)?.let { Picker.tvNote(it) }
 }

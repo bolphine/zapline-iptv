@@ -3,6 +3,9 @@ package com.zapline.iptv.stream
 import kotlin.math.ln
 import kotlin.math.max
 
+/** An addon's "several languages" without saying which. */
+const val MULTI = "multi"
+
 /** One way of watching a title: a torrent, a Usenet post or a direct link. */
 data class Source(
     val title: String,
@@ -25,8 +28,15 @@ data class Source(
     /** Where it came from: "TorBox", or the addon's name. */
     val origin: String = "TorBox",
     val headers: Map<String, String> = emptyMap(),
+    /** Languages the addon says are spoken in it. */
+    val spoken: Set<String> = emptySet(),
 ) {
     enum class Kind { TORRENT, USENET, DIRECT }
+
+    /** Every language it's said to have. */
+    val languages: Set<String> get() = spoken + release.languages
+    /** Whether [lang] is spoken in it; null when nothing says so either way (then it's usually English). */
+    fun speaks(lang: String): Boolean? = when { lang in languages -> true; languages.isEmpty() || release.multiAudio || MULTI in spoken -> null; else -> false }
 
     val key: String get() = hash?.lowercase() ?: nzb ?: url ?: title
 
@@ -39,6 +49,7 @@ data class Source(
         release.hdrLabel,
         release.audio.label.ifEmpty { null }?.let { a -> release.channels?.let { "$a $it" } ?: a },
         release.source.label.ifEmpty { null },
+        languages.filter { it != MULTI }.takeIf { it.isNotEmpty() && it != listOf("en") }?.sortedBy { if (it == "en") 0 else 1 }?.let { l -> l.take(3).joinToString(" + ") { com.zapline.iptv.media.Languages3.name(it) ?: it } + if (l.size > 3) " + ${l.size - 3}" else "" } ?: if (languages.isEmpty() || languages == setOf(MULTI)) "Several languages".takeIf { release.multiAudio || MULTI in spoken } else null,
         sizeLabel(sizeBytes),
     ).joinToString(" · ")
 
@@ -122,8 +133,9 @@ object Picker {
         if (rel.codec == "AV1" && !r.deviceAv1) sc -= 40.0
         sc += rel.source.rank * 2.0
         sc += rel.audio.rank * 1.5 + when (rel.channels) { "7.1" -> 2.0; "5.1" -> 1.5; else -> 0.0 }
-        // Spoken language: a dub in another language is useless; "MULTI" usually includes English.
-        if (rel.languages.isNotEmpty() && r.language !in rel.languages && !rel.multiAudio) sc -= 80.0
+        // Spoken language: a dub in another language is useless, however quickly it starts, so it comes after everything that
+        // may be right, instant or not. "MULTI" usually includes English.
+        when (s.speaks(r.language)) { false -> sc -= 900.0; true -> sc += 1.0; null -> {} }
         // Too heavy for the connection: a 90 GB remux stutters on most phones' wifi.
         if (r.maxMbps > 0 && runtimeMin != null && runtimeMin > 0 && s.sizeBytes > 0 && !(episodeWanted && rel.pack)) {
             val mbps = s.sizeBytes * 8.0 / (runtimeMin * 60.0) / 1_000_000
@@ -153,8 +165,8 @@ object Picker {
      * What to switch to when [playing] keeps stopping to load: the best version that's clearly lighter (by size when
      * known, by resolution otherwise) and starts at once. Null when nothing lighter is worth it.
      */
-    fun lighter(playing: Source, usable: List<Source>): Source? = usable.filter { c ->
-        c.key != playing.key && c.instant && when {
+    fun lighter(playing: Source, usable: List<Source>, language: String = "en"): Source? = usable.filter { c ->
+        c.key != playing.key && c.instant && (c.speaks(language) != false || playing.speaks(language) == false) && when {
             c.sizeBytes > 0 && playing.sizeBytes > 0 && c.release.pack == playing.release.pack -> c.sizeBytes < playing.sizeBytes * 0.6
             else -> c.release.height in 1 until playing.release.height
         }
@@ -168,11 +180,15 @@ object Picker {
         val dvOnly = r.dolbyVision && !r.hdr10Plus && !Regex("(?i)hdr").containsMatchIn(t)
         return when { lossless && !dolby || dvOnly -> 2; r.audio in setOf(Release.Audio.DTS, Release.Audio.DTSHDMA, Release.Audio.DTSX, Release.Audio.FLAC, Release.Audio.OPUS) && !dolby -> 1; else -> 0 }
     }
+    fun tvNote(s: Source): String? = when (tvTrouble(s)) { 0 -> null; 1 -> "The sound may not play on some TVs"; else -> if (s.release.dolbyVision && !Regex("(?i)hdr").containsMatchIn(s.title)) "Dolby Vision only: the colours may be wrong" else "The sound may not play on a TV" }
+
     /** The version to send to a TV: the best one whose picture and sound its player is sure to know. [usable] is best first. */
-    fun forTv(usable: List<Source>): Source? = usable.filter { it.instant }.ifEmpty { usable }.minByOrNull { tvTrouble(it) }
+    fun forTv(usable: List<Source>, language: String = "en"): Source? = spoken(usable, language).let { l -> l.filter { it.instant }.ifEmpty { l } }.minByOrNull { tvTrouble(it) }
+    /** Those that may be in [language]; all of them when none is. */
+    private fun spoken(l: List<Source>, language: String) = l.filter { it.speaks(language) != false }.ifEmpty { l }
 
     /** What to try when a TV wouldn't play the ones in [tried]: something plainer each time (H.264, up to 1080p, Dolby or AAC sound). */
-    fun plainerForTv(usable: List<Source>, tried: Set<String>): Source? = usable.filter { it.key !in tried && (it.instant || usable.none { u -> u.instant }) }.minWithOrNull(
+    fun plainerForTv(usable: List<Source>, tried: Set<String>, language: String = "en"): Source? = spoken(usable.filter { it.key !in tried }, language).let { l -> l.filter { it.instant }.ifEmpty { l } }.minWithOrNull(
         compareBy({ tvTrouble(it) }, { if (it.release.codec == "AVC") 0 else if (it.release.codec == null) 1 else 2 }, { if (it.release.height in 1..1080) 0 else 1 }, { -it.release.height }))
 
     /** Usable sources, best first. */

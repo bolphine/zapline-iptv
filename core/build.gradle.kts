@@ -9,7 +9,7 @@ java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaV
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 // A stand-in TV, used by the app's tests as well.
-sourceSets { test { java.srcDir("src/testShared/java") } }
+sourceSets { test { java.srcDir("src/testShared/java"); resources.srcDir("src/testShared/resources") } }
 kotlin.sourceSets["test"].kotlin.srcDir("src/testShared/java")
 
 dependencies {

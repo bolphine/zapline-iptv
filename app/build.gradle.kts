@@ -12,8 +12,8 @@ val keyProps = Properties().apply {
 // Versions of the two apps (the release workflows read these lines).
 val iptvVersion = "2.3"
 val iptvVersionCode = 20
-val streamVersion = "2.1"
-val streamVersionCode = 9
+val streamVersion = "2.2"
+val streamVersionCode = 10
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 
@@ -31,7 +31,7 @@ android {
     // TorBox). They share the player, casting and design; each has its own home screens.
     flavorDimensions += "product"
     // The stand-in TV.
-    sourceSets { getByName("test") { java.srcDir("../core/src/testShared/java"); kotlin.srcDir("../core/src/testShared/java") } }
+    sourceSets { getByName("test") { java.srcDir("../core/src/testShared/java"); resources.srcDir("../core/src/testShared/resources"); kotlin.srcDir("../core/src/testShared/java") } }
     productFlavors {
         create("iptv") {
             dimension = "product"
