@@ -10,7 +10,7 @@ look() { # name
   if grep -q "$PKG" "$OUT/$1.crash.txt" || ! adb shell pidof $PKG >/dev/null; then echo "::error::crashed at: $1"; cat "$OUT/$1.crash.txt" | head -80; bad=1; fi
   adb logcat -c -b crash
 }
-start() { adb shell am force-stop $PKG; adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $PKG | tail -4; }
+start() { adb shell am force-stop $PKG; adb shell am start -W -n $PKG/com.zapline.iptv.stream.StreamActivity | tail -4; }
 adb logcat -c -b crash || true
 start; look 1-new
 # With an addon, something half watched, something finished and a watchlist, as on a phone in use.
@@ -24,5 +24,5 @@ adb push "$OUT/stream.xml" /data/local/tmp/s.xml >/dev/null; adb shell "mkdir -p
 start; look 2-home 20
 W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=$((${W%x*}/2)); Y=${W#*x}
 for i in 1 2 3; do adb shell input swipe $X $((Y*7/10)) $X $((Y*3/10)) 300; sleep 1; done; look 3-scrolled 4
-adb shell input keyevent KEYCODE_HOME; sleep 2; adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $PKG >/dev/null; look 4-back 4
+adb shell input keyevent KEYCODE_HOME; sleep 2; adb shell am start -n $PKG/com.zapline.iptv.stream.StreamActivity >/dev/null; look 4-back 4
 [ $bad = 0 ] && echo "No crashes."; exit $bad
