@@ -139,7 +139,7 @@ internal fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, o
                                 nav.play(vm.queueFor(d, st.episode, start = s), 0)
                             }
                         }
-                        if (ok.isEmpty()) item { Text("Nothing matches this filter.", Modifier.padding(16.dp), color = Palette.Muted) }
+                        if (ok.isEmpty()) item { Text(noneOf(filter, hidden), Modifier.padding(16.dp), color = Palette.Muted) }
                         if (hidden.isNotEmpty()) item {
                             Text(if (showHidden) "Hide ${hidden.size} left out" else "Show ${hidden.size} left out (cam copies, other episodes, other languages…)",
                                 Modifier.fillMaxWidth().clickable { showHidden = !showHidden }.padding(16.dp), style = MaterialTheme.typography.labelLarge, color = Palette.Muted)
@@ -156,6 +156,16 @@ internal fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, o
             }
             Spacer(Modifier.navigationBarsPadding().height(12.dp))
         }
+    }
+}
+
+/** Why a filter shows nothing: whether the addon sent none, or some were left out. */
+internal fun noneOf(filter: String, hidden: List<Picker.Ranked>): String {
+    val n = hidden.count { val h = it.source.release.height; if (filter == "4K") h >= 2000 else h in 1000..1999 }
+    return when {
+        filter != "4K" && filter != "1080p" -> "Nothing matches this filter."
+        n > 0 -> "Your addon sent $n in $filter, but ${if (n == 1) "it was" else "they were"} left out. Below you can see why."
+        else -> "Your addon hasn't sent a $filter version of this. New releases can take a while to reach it, and some addons limit the qualities or how many they send: that's set on the addon's own page."
     }
 }
 

@@ -242,6 +242,29 @@ class AddonAndSkipTest {
         assertEquals(Source.Kind.TORRENT, l[1].kind); assertEquals("abc", l[1].hash); assertEquals(0, l[1].fileIdx)
     }
 
+    @Test fun plainFileNamesTakeTheirQualityFromThePackOrTheHeading() {
+        val arr = JSONArray()
+            .put(JSONObject().put("name", "Addon ⚡").put("description", "📂 Show.S01.2160p.WEB-DL.DV.HDR.DDP5.1.H.265-GRP\n💾 8 GB").put("url", "https://a/1").put("behaviorHints", JSONObject().put("filename", "Show S01E01 Pilot.mkv")))
+            .put(JSONObject().put("name", "[TB+] Addon\n4k HDR").put("title", "Show S01E01\n👤 9 💾 8 GB").put("url", "https://a/2").put("behaviorHints", JSONObject().put("filename", "Show S01E01.mkv")))
+            .put(JSONObject().put("name", "[TB+] Addon\n1080p").put("title", "Show.S01E01.1080p.BluRay.x264-OLD\n👤 90 💾 4 GB").put("url", "https://a/3"))
+            .put(JSONObject().put("name", "[TB+] Addon 4K").put("title", "Show.S01E01.1080p.WEB-DL\n💾 3 GB").put("url", "https://a/4").put("behaviorHints", JSONObject().put("filename", "Show.S01E01.1080p.WEB-DL.mkv")))
+            .put(JSONObject().put("name", "Addon").put("title", "Show S01E02").put("url", "https://a/5"))
+        val l = StremioAddon.parseStreams(arr, "Addon")
+        assertEquals(listOf(2160, 2160, 1080, 1080, 0), l.map { it.release.height })
+        assertTrue(l[0].release.hdr && l[0].release.dolbyVision && l[1].release.hdr); assertEquals(listOf(1 to 1, 1 to 1), l.take(2).map { it.release.season to it.release.episode })
+        assertEquals(l[0], Picker.usable(l, PickRules(), 1, 1, 55).first()); assertTrue(Picker.rank(l, PickRules(), 1, 2).first { it.source == l[0] }.reason != null)
+    }
+
+    @Test fun aRemasterWinsOverTheCopyAShowWasStartedIn() {
+        fun s(t: String, cached: Boolean = true) = Source(t, kind = Source.Kind.TORRENT, hash = t, cached = cached, seeders = 40)
+        val old = s("Show.S01E02.1080p.BluRay.DTS-HD.MA.5.1.x264-OLD"); val new = s("Show.S01E02.2160p.WEB-DL.DDP5.1.H.265-NEW"); val slow = s("Show.S01E02.2160p.WEB-DL.DDP5.1.H.265-SLOW", cached = false)
+        fun first(lib: Library, l: List<Source>) = Picker.rank(l, PickRules(), 1, 2, 55).let { r -> val b = Picker.sharpest(l, PickRules()); r.maxByOrNull { it.score + lib.releaseBonus("tt9", it.source, b) }!!.source }
+        val lib = Library(MemStore()); lib.rememberRelease("tt9", old)
+        assertEquals(new, first(lib, listOf(old, new))); assertEquals(old, first(lib, listOf(old, slow)))
+        // Watched in 1080p although there was 4K (picked by hand, or a slow connection): it stays that way.
+        lib.rememberRelease("tt9", old, top = 2160); assertEquals(old, first(lib, listOf(old, new)))
+    }
+
     @Test fun uncachedMarksAreNotInstant() {
         val arr = JSONArray()
             .put(JSONObject().put("name", "[TB download] Torrentio\n4k").put("title", "Film.2024.2160p.WEB-DL\n👤 12 💾 9 GB").put("url", "https://t/r/1"))

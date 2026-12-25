@@ -186,11 +186,12 @@ class StremioAddon(val manifestUrl: String, private val http: OkHttpClient = Tor
             val lines = text.lines()
             // Addons decorate lines with emoji ("📂 Film.2024.2160p…"): strip those so the release name reads cleanly.
             fun clean(l: String) = l.replace(Regex("^[^\\p{L}\\p{N}\\[(]+"), "").trim()
-            val releaseName = hints?.str("filename") ?: lines.map(::clean).firstOrNull { Release.parse(it).let { r -> r.height > 0 || r.codec != null } }
+            val file = hints?.str("filename") ?: lines.map(::clean).firstOrNull { Release.parse(it).let { r -> r.height > 0 || r.codec != null } }
                 ?: lines.map(::clean).firstOrNull { it.isNotBlank() } ?: o.str("name") ?: return@mapNotNull null
             val size = hints?.optLong("videoSize", 0)?.takeIf { it > 0 } ?: sizeFrom(text)
             val seeds = Regex("👤\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: -1
             val name = o.str("name").orEmpty()
+            val releaseName = fullName(file, lines.map(::clean), name)
             val cachedMark = when {
                 Regex("\\[[A-Z]{2,3} download\\]|⏳|⬇|uncached|not cached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> false
                 Regex("\\[[A-Z]{2,3}\\+\\]|⚡|instant|\\bcached", RegexOption.IGNORE_CASE).containsMatchIn(name + text) -> true
@@ -206,6 +207,17 @@ class StremioAddon(val manifestUrl: String, private val http: OkHttpClient = Tor
                 hash != null -> Source(releaseName, sizeBytes = size, seeders = seeds, kind = Source.Kind.TORRENT, hash = hash, fileIdx = o.optInt("fileIdx", -1).takeIf { it >= 0 }, origin = addon, spoken = spoken)
                 else -> null
             }
+        }
+
+        /**
+         * The file's name, with what it leaves out. Episodes in a season pack are often just "Show S01E01.mkv", and only the
+         * pack's own name, or the addon's heading ("Torrentio 4k HDR"), says it's in 4K.
+         */
+        fun fullName(file: String, lines: List<String>, heading: String): String {
+            if (Release.parse(file).height > 0) return file
+            lines.firstOrNull { it != file && Release.parse(it).height > 0 }?.let { return "$it / $file" }
+            val said = Regex("(?i)(?<![a-z0-9])(4k|2160p|1080p|720p|576p|480p|dolby ?vision|dovi|dv|hdr10\\+|hdr10|hdr)(?![a-z0-9])").findAll(heading).map { it.value }.distinctBy { it.lowercase() }.toList()
+            return if (said.any { it[0].isDigit() }) "$file [${said.joinToString(" ")}]" else file
         }
 
         private val flags = mapOf("GB" to "en", "US" to "en", "AU" to "en", "IT" to "it", "FR" to "fr", "DE" to "de", "ES" to "es", "MX" to "es", "AR" to "es", "PT" to "pt", "BR" to "pt", "RU" to "ru", "UA" to "uk", "IN" to "hi", "JP" to "ja", "KR" to "ko", "CN" to "zh", "TW" to "zh", "HK" to "zh",

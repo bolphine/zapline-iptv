@@ -90,7 +90,7 @@ class StreamPlayback(
         status(if (src.instant) "Starting ${src.release.resolutionLabel.ifEmpty { "it" }}…" else "Getting it ready…")
         val link = engine.link(src, t) { status(it) }
         playedSource[entry.key + "#" + slot] = src
-        if (t.title.isSeries) library.rememberRelease(t.title.id, src)
+        if (t.title.isSeries) library.rememberRelease(t.title.id, src, Picker.sharpest(engine.peek(t)?.usable.orEmpty(), PickRules(language = settings.language, maxHeight = settings.maxHeight)))
         // Starting comes first: subtitles and chapters are fetched once the picture is on its way.
         return PlaybackHooks.Resolved(
             Channel(name = src.label(), url = link.url, group = t.title.name, logo = t.title.poster, userAgent = link.headers["User-Agent"],

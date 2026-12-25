@@ -218,9 +218,9 @@ private fun HomeScreen(vm: StreamViewModel, nav: StreamNav) {
     val seasons by vm.seasonsNow.collectAsState()
     // In season, the first two big cards are for it.
     val festive = remember(seasons, kind) { seasons.map { s -> s to s.today(vm.today(), 100).filter { ok(it.title) } }.filter { it.second.size >= 3 } }
-    val featured = remember(rows, festive) {
+    val featured = remember(rows, festive, h.loading) {
         val a = rows.firstOrNull { it.title == FOR_YOU }?.items.orEmpty(); val b = rows.filter { it.title.startsWith("Popular") || it.title.startsWith("New") }.flatMap { it.items.take(3) }
-        (if (rows.isEmpty()) emptyList() else festive.firstOrNull()?.second.orEmpty().take(2).map { it.title } + a.take(3) + b).distinctBy { it.id }.filter { it.background != null }.take(6)
+        (if (rows.none { it.title != "Your watchlist" } && h.loading) emptyList() else festive.firstOrNull()?.second.orEmpty().take(2).map { it.title } + a.take(3) + b).distinctBy { it.id }.filter { it.background != null }.take(6)
     }
     val pager = rememberPagerState { featured.size }
     val mood = ArtColor.from(featured.getOrNull(pager.currentPage)?.poster)
@@ -247,8 +247,9 @@ private fun HomeScreen(vm: StreamViewModel, nav: StreamNav) {
             item(key = "hero") {
                 if (featured.isEmpty()) { if (h.loading) HeroSkeleton() }
                 else Column {
-                    HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 26.dp), pageSpacing = 12.dp, key = { featured[it].id }) { i ->
-                        val t = featured[i]
+                    HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 26.dp), pageSpacing = 12.dp, // While the page loads the list grows, and the pager can ask about a new card a moment before this has the new list.
+                        key = { featured.getOrNull(it)?.id ?: "card$it" }) { i ->
+                        val t = featured.getOrNull(i) ?: return@HorizontalPager
                         val off = (pager.currentPage - i + pager.currentPageOffsetFraction)
                         HeroCard(vm, t, Modifier.graphicsLayer { val s = 1f - 0.06f * kotlin.math.abs(off).coerceIn(0f, 1f); scaleY = s; alpha = 1f - 0.45f * kotlin.math.abs(off).coerceIn(0f, 1f) }, off)
                     }

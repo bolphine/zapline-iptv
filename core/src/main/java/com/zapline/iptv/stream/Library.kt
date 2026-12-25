@@ -112,15 +112,19 @@ class Library(private val kv: KeyValueStore) {
 
     // ------------------------------------------------------------------------------------------ same release next time
 
-    /** Remembers which release a series is being watched in. */
-    fun rememberRelease(seriesId: String, s: Source) {
+    /** Remembers which release a series is being watched in, and the sharpest there was at the time ([top], as a height). */
+    fun rememberRelease(seriesId: String, s: Source, top: Int = s.release.height) {
         val r = s.release
-        kv.edit().putString("stream.rel.$seriesId", JSONObject().put("group", r.group ?: "").put("h", r.height).put("origin", s.origin).toString()).apply()
+        kv.edit().putString("stream.rel.$seriesId", JSONObject().put("group", r.group ?: "").put("h", r.height).put("top", maxOf(top, r.height)).put("origin", s.origin).toString()).apply()
     }
 
-    /** Bonus for sources that match the release a series was being watched in. */
-    fun releaseBonus(seriesId: String, s: Source): Double {
+    /**
+     * Bonus for sources that match the release a series was being watched in. None when there's now something sharper ([best])
+     * than there was then, so a remaster isn't passed over for the old copy.
+     */
+    fun releaseBonus(seriesId: String, s: Source, best: Int = 0): Double {
         val o = try { JSONObject(kv.getString("stream.rel.$seriesId", null) ?: return 0.0) } catch (_: Exception) { return 0.0 }
+        if (best > o.optInt("top", o.optInt("h"))) return 0.0
         var b = 0.0
         val g = o.optString("group")
         if (g.isNotEmpty() && s.release.group.equals(g, ignoreCase = true)) b += 12.0

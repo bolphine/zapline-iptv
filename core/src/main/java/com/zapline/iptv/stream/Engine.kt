@@ -86,7 +86,7 @@ class StreamEngine(
         val ranked = Picker.rank(marked, r, t.season, t.ep, t.detail.runtimeMin).let { list ->
             val lib = library
             if (lib == null || !t.title.isSeries) list
-            else list.map { it.copy(score = it.score + if (it.reason == null) lib.releaseBonus(t.title.id, it.source) else 0.0) }.sortedByDescending { it.score }
+            else { val best = Picker.sharpest(list.filter { it.reason == null }.map { it.source }, r); list.map { it.copy(score = it.score + if (it.reason == null) lib.releaseBonus(t.title.id, it.source, best) else 0.0) } }.sortedByDescending { it.score }
         }
         return SourceList(ranked, notes).also { found[t.key] = it }
     }

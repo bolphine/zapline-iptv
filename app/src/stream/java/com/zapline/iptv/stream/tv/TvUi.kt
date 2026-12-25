@@ -90,6 +90,7 @@ import com.zapline.iptv.stream.StreamViewModel
 import com.zapline.iptv.stream.Title
 import com.zapline.iptv.stream.TitleState
 import com.zapline.iptv.stream.UpNext
+import com.zapline.iptv.stream.noneOf
 import com.zapline.iptv.ui.Palette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -428,7 +429,7 @@ private fun TvSources(vm: StreamViewModel, st: TitleState, nav: TvNav, onClose: 
             }.orEmpty()
             LaunchedEffect(list.isNotEmpty()) { if (list.isNotEmpty()) first.focusSoon() }
             if (st.sourcesLoading) CircularProgressIndicator(color = Palette.Tally)
-            else if (list.isEmpty()) Text(st.sourcesError ?: "Nothing matches.", color = Palette.Muted)
+            else if (list.isEmpty()) Text(st.sourcesError ?: noneOf(filter, st.sources?.ranked?.filter { it.reason != null }.orEmpty()), color = Palette.Muted)
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(list, key = { _, s -> s.key }) { i, s ->
                     TvFocusable({ onClose(); nav.play(vm.queueFor(d, st.episode, start = s), 0) }, Modifier.fillMaxWidth(), scale = 1.02f,

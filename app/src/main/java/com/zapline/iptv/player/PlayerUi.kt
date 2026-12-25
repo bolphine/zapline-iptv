@@ -1173,8 +1173,8 @@ private fun SurfMode(host: PlayerHost, actions: PlayerActions) {
     AutoIdentifyMatch(host, actions, host.nowNext(pane, now).first)
 
     Box(Modifier.fillMaxSize()) {
-        VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { "$it|${items[it].key}" }) { page ->
-            val e = items[page]
+        VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { "$it|${items.getOrNull(it)?.key}" }) { page ->
+            val e = items.getOrNull(page) ?: return@VerticalPager
             val (cur, next) = EpgStore.data.nowNext(e.epgId, now)
             Box(Modifier.fillMaxSize().background(Palette.Ink)) {
                 // Backdrop: the logo, large and faint, so every page has an identity even before it plays.

@@ -191,6 +191,9 @@ object Picker {
     fun plainerForTv(usable: List<Source>, tried: Set<String>, language: String = "en"): Source? = spoken(usable.filter { it.key !in tried }, language).let { l -> l.filter { it.instant }.ifEmpty { l } }.minWithOrNull(
         compareBy({ tvTrouble(it) }, { if (it.release.codec == "AVC") 0 else if (it.release.codec == null) 1 else 2 }, { if (it.release.height in 1..1080) 0 else 1 }, { -it.release.height }))
 
+    /** The tallest picture on offer that starts at once, may be in the right language and is within the limits. */
+    fun sharpest(usable: List<Source>, r: PickRules): Int = usable.filter { it.instant && it.speaks(r.language) != false && it.release.height <= r.maxHeight }.maxOfOrNull { it.release.height } ?: 0
+
     /** Usable sources, best first. */
     fun usable(sources: List<Source>, r: PickRules, season: Int? = null, episode: Int? = null, runtimeMin: Int? = null): List<Source> =
         rank(sources, r, season, episode, runtimeMin).filter { it.reason == null }.map { it.source }

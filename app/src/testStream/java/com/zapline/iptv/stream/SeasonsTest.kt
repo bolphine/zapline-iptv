@@ -49,6 +49,18 @@ class SeasonsTest {
         val d = LocalDate.parse("2026-12-25"); assertEquals(c.today(d), c.today(d)); assertTrue(c.today(d) != c.today(d.plusDays(1)))
     }
 
+    /** 2.3 crashed here: with a watchlist, the big cards went from two (the season's) to six while the page was loading. */
+    @Test fun opensWithAWatchlistWhileTheHomePageIsLoading() {
+        System.setProperty("zapline.today", "2026-12-25")
+        val t = all.first().picks.map { it.title }.distinctBy { it.id }
+        val sc = ActivityScenario.launch(StreamActivity::class.java); waitFor("setup") { has("Look around first") }; compose.onNodeWithText("Look around first").performClick()
+        lateinit var vm: StreamViewModel; sc.onActivity { vm = ViewModelProvider(it)[StreamViewModel::class.java] }; waitFor("Christmas") { vm.seasonsNow.value.isNotEmpty() }
+        val list = Row("Your watchlist", t.take(2)); val popular = Row("Popular films", t.drop(40).take(20)); val new = Row("New films this year", t.drop(60).take(20)); val you = Row(FOR_YOU, t.drop(80).take(20))
+        for (rows in listOf(listOf(list), listOf(list, popular), listOf(list, popular, new), listOf(list), listOf(list, you, popular, new), emptyList(), listOf(list, popular, new)))
+            for (loading in listOf(true, false)) { vm.home.value = HomeState(emptyList(), rows, loading = loading); repeat(6) { ShadowLooper.idleMainLooper(50, TimeUnit.MILLISECONDS); Thread.sleep(15) }; compose.waitForIdle() }
+        assertTrue(has("zapline")); sc.close()
+    }
+
     private fun waitFor(what: String, timeout: Long = 25_000, cond: () -> Boolean) { val end = System.currentTimeMillis() + timeout
         while (true) { ShadowLooper.idleMainLooper(50, TimeUnit.MILLISECONDS); Thread.sleep(30); if (try { cond() } catch (_: Throwable) { false }) return; if (System.currentTimeMillis() > end) throw AssertionError("Timed out waiting for $what") } }
     private fun has(t: String) = compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty()
