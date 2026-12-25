@@ -123,6 +123,7 @@ class StreamUiTest {
     }
 
     @Test fun walkthrough() {
+        System.setProperty("zapline.today", "2027-01-20")   // no season on: the home screen as it usually is
         scenario = ActivityScenario.launch(StreamActivity::class.java)
         waitFor("setup") { has("Zapline Stream") }
         shot("01-setup", 300)

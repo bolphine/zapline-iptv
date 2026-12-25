@@ -124,6 +124,7 @@ class TvUiTest {
         ctx.getSharedPreferences("stream", Context.MODE_PRIVATE).edit().clear()
             .putString("torboxKey", "k".repeat(32)).putString("addons", server.url("/addon/manifest.json").toString()).commit()
 
+        System.setProperty("zapline.today", "2026-12-25")
         val s = ActivityScenario.launch(TvActivity::class.java)
         try { waitFor("home rows", 60_000) { has("Popular films") } } catch (e: AssertionError) {
             shot(s, "tv-debug", 100)
@@ -131,6 +132,7 @@ class TvUiTest {
             throw e
         }
         shot(s, "tv-01-home", 6000)
+        System.getProperty("zapline.today")?.let { waitFor("the season") { has("Merry Christmas!") } }
 
         // D-pad: the first poster has focus; OK opens its page; Play is focused there.
         press(Key.DirectionRight); press(Key.DirectionLeft)

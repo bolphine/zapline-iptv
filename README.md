@@ -92,6 +92,7 @@ A second Android app built from the same code (`stream` flavour): films and seri
 - Shares Zapline's player: FFmpeg audio decoding (DTS, TrueHD, AC-3), audio sync saved per output device, casting, swipe-through feed, up-next.
 - Play on TV: sends only the film to a TV on the same Wi-Fi, using the TV's own player (DLNA: LG, Samsung, Sony and others, no app needed on the TV) or Google Cast. The phone becomes the remote control and can be locked. It resumes at the saved place, picks a version the TV can play, and carries on with the next episode. Audio track, subtitles (the film's own or downloaded) and version are chosen from lists on the phone: a TV's player can't be asked for another track, so the track list at the front of the file is rewritten as it passes through, with the film itself untouched.
 - One language setting (English to begin with) for everything: which version is picked, which audio track it starts with, on the phone and on a TV, and subtitles by themselves when a film doesn't have it.
+- Seasonal sections (Christmas, New Year, Valentine's, Easter, summer, Halloween) on the home screen while they last, and under Search all year: about 600 hand-picked titles in rows by mood, Christmas episodes of series, and this year's new films. The lists are in `app/src/stream/resources/seasons.txt`.
 - Downloads for offline viewing.
 
 Build with `./gradlew assembleStreamRelease` (Zapline IPTV is `assembleIptvRelease`).

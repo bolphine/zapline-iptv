@@ -128,6 +128,7 @@ internal fun StreamSettingsScreen(vm: StreamViewModel) {
             Hint("Versions in another language only come up when there is nothing in this one. The film starts in it too, on the phone and on a TV, and if the file doesn't have it, subtitles come on.")
             Toggle("Switch to a lighter version by itself", "When a film keeps stopping to load, it swaps to a smaller file at the same place.", s.autoLighter) { s.autoLighter = it; ch() }
             Toggle("Allow sources that need downloading", "Only when nothing instant is available in your language. Your debrid service downloads them first, which can take minutes.", s.allowUncached) { s.allowUncached = it; ch() }
+            Toggle("Seasonal sections", "Christmas, Halloween, Easter and others appear on the home screen while they last. They're under Search all year.", s.seasonal) { s.seasonal = it; vm.loadSeasons(); ch() }
             Toggle("Get the best version ready ahead", "Fetches the top instant pick's link when you open a title, so Play starts at once.", s.prepareAhead) { s.prepareAhead = it; ch() }
             Field(block, { block = it; s.blockWords = it }, "Words to avoid, comma separated (e.g. a release group)", Modifier.padding(top = 10.dp))
             Hint("This phone: ${vm.device.summary}. Dolby Vision-only files are avoided on phones that can't show them (wrong colours).")

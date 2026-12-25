@@ -1,0 +1,737 @@
+; Films and series for each season: IMDb id | m(ovie) or s(eries) | name | year | rating | genres [| season | episode | episode name]. Every line was checked against the catalogue.
+# christmas
+## The ones everyone watches
+tt0099785|m|Home Alone|1990|7.8|Comedy,Family
+tt0319343|m|Elf|2003|7.1|Adventure,Comedy,Family
+tt0095016|m|Die Hard|1988|8.2|Action,Thriller
+tt0314331|m|Love Actually|2003|7.5|Comedy,Drama,Romance
+tt0104940|m|The Muppet Christmas Carol|1992|7.8|Comedy,Drama,Family
+tt0038650|m|It's a Wonderful Life|1946|8.6|Drama,Family,Fantasy
+tt0170016|m|How the Grinch Stole Christmas|2000|6.4|Comedy,Family,Fantasy
+tt0457939|m|The Holiday|2006|7.0|Comedy,Romance
+tt0097958|m|National Lampoon's Christmas Vacation|1989|7.5|Comedy
+tt0338348|m|The Polar Express|2004|6.6|Animation,Adventure,Family
+tt0104431|m|Home Alone 2: Lost in New York|1992|6.9|Adventure,Comedy,Crime
+tt0107688|m|The Nightmare Before Christmas|1993|7.9|Animation,Adventure,Family
+tt0111070|m|The Santa Clause|1994|6.6|Comedy,Drama,Family
+tt4729430|m|Klaus|2019|8.2|Animation,Adventure,Comedy
+tt1430607|m|Arthur Christmas|2011|7.1|Animation,Adventure,Comedy
+tt0110527|m|Miracle on 34th Street|1994|6.7|Drama,Family,Fantasy
+tt0116705|m|Jingle All the Way|1996|5.8|Adventure,Comedy,Family
+tt1242447|m|Nativity!|2009|6.5|Comedy,Family
+tt0096061|m|Scrooged|1988|6.9|Comedy,Drama,Fantasy
+tt0087363|m|Gremlins|1984|7.3|Fantasy,Horror
+tt0099487|m|Edward Scissorhands|1990|7.8|Drama,Fantasy,Romance
+tt2709692|m|The Grinch|2018|6.4|Animation,Comedy,Family
+tt12003946|m|Violent Night|2022|6.7|Action,Comedy,Thriller
+tt2990140|m|The Christmas Chronicles|2018|7.0|Adventure,Comedy,Family
+tt14948432|m|Red One|2024|6.2|Action,Adventure,Comedy
+tt1067106|m|A Christmas Carol|2009|6.8|Animation,Adventure,Comedy
+tt0307987|m|Bad Santa|2003|7.0|Comedy,Crime,Drama
+tt0085334|m|A Christmas Story|1983|7.9|Comedy,Family
+## For the little ones
+tt0084701|m|The Snowman|1982|8.2|Animation,Short,Adventure
+tt1430607|m|Arthur Christmas|2011|7.1|Animation,Adventure,Comedy
+tt4729430|m|Klaus|2019|8.2|Animation,Adventure,Comedy
+tt0338348|m|The Polar Express|2004|6.6|Animation,Adventure,Family
+tt2709692|m|The Grinch|2018|6.4|Animation,Comedy,Family
+tt14855468|m|That Christmas|2024|6.8|Animation,Adventure,Comedy
+tt1446192|m|Rise of the Guardians|2012|7.2|Animation,Action,Adventure
+tt10187208|m|A Boy Called Christmas|2021|6.7|Adventure,Drama,Family
+tt7736496|m|Jingle Jangle: A Christmas Journey|2020|6.4|Family,Fantasy,Musical
+tt2990140|m|The Christmas Chronicles|2018|7.0|Adventure,Comedy,Family
+tt11057644|m|The Christmas Chronicles: Part Two|2020|6.0|Adventure,Comedy,Family
+tt0180691|m|Father Christmas|1991|7.5|Animation,Short,Comedy
+tt0089961|m|Santa Claus|1985|6.3|Adventure,Family,Fantasy
+tt0304669|m|The Santa Clause 2|2002|5.8|Comedy,Family,Fantasy
+tt0452681|m|The Santa Clause 3: The Escape Clause|2006|4.9|Adventure,Comedy,Family
+tt5097410|m|Noelle|2019|6.3|Comedy,Family,Fantasy
+tt0141109|m|Jack Frost|1998|5.5|Comedy,Drama,Family
+tt0085936|m|Mickey's Christmas Carol|1983|8.0|Animation,Short,Comedy
+tt0238414|m|Mickey's Once Upon a Christmas|1999|7.1|Animation,Comedy,Family,Fantasy
+tt0118692|m|Beauty and the Beast: The Enchanted Christmas|1997|6.0|Animation,Family,Fantasy,Music
+tt0058536|m|Rudolph the Red-Nosed Reindeer|1964|8.0|Animation,Adventure,Comedy
+tt0064349|m|Frosty the Snowman|1969|7.3|Animation,Short,Comedy
+tt0059026|m|A Charlie Brown Christmas|1965|8.4|Animation,Short,Comedy
+tt0060345|m|How the Grinch Stole Christmas!|1966|8.3|Animation,Comedy,Family
+tt2560206|m|The Snowman and the Snowdog|2012|7.1|Animation,Short,Adventure
+tt5095510|m|Stick Man|2015|7.2|Animation,Adventure,Family
+tt15857304|m|Shaun the Sheep: The Flight Before Christmas|2021|7.2|Animation,Short,Comedy
+tt2294629|m|Frozen|2013|7.4|Animation,Adventure,Comedy
+tt5452780|m|Olaf's Frozen Adventure|2017|5.8|Animation,Short,Adventure
+tt0897387|m|Shrek the Halls|2007|6.6|Animation,Short,Adventure
+tt1526300|m|Merry Madagascar|2009|6.8|Animation,Short,Adventure
+tt1702433|m|Kung Fu Panda Holiday|2010|6.9|Animation,Short,Comedy
+tt2347285|m|The Best Christmas Pageant Ever|2024|6.8|Adventure,Comedy,Drama
+tt0488658|m|Unaccompanied Minors|2006|5.4|Adventure,Comedy,Family
+tt5523010|m|The Nutcracker and the Four Realms|2018|5.6|Adventure,Family,Fantasy
+tt2089750|m|Nativity 2: Danger in the Manger!|2012|5.4|Comedy,Family
+tt1935940|m|Get Santa|2014|6.3|Comedy,Family,Fantasy
+## Christmas laughs
+tt0097958|m|National Lampoon's Christmas Vacation|1989|7.5|Comedy
+tt0319343|m|Elf|2003|7.1|Adventure,Comedy,Family
+tt0096061|m|Scrooged|1988|6.9|Comedy,Drama,Fantasy
+tt0086465|m|Trading Places|1983|7.5|Comedy
+tt0307987|m|Bad Santa|2003|7.0|Comedy,Crime,Drama
+tt10999120|m|Spirited|2022|6.6|Comedy,Family,Fantasy
+tt0486583|m|Fred Claus|2007|5.7|Comedy,Family,Fantasy
+tt0369436|m|Four Christmases|2008|5.8|Comedy,Drama,Romance
+tt0790604|m|Deck the Halls|2006|5.1|Comedy,Family
+tt1711525|m|Office Christmas Party|2016|5.9|Comedy
+tt3530002|m|The Night Before|2015|6.4|Comedy,Fantasy
+tt0388419|m|Christmas with the Kranks|2004|5.6|Comedy,Family
+tt0252028|m|Surviving Christmas|2004|5.5|Comedy,Romance
+tt6359956|m|A Bad Moms Christmas|2017|5.6|Comedy
+tt5657846|m|Daddy's Home 2|2017|6.1|Comedy
+tt0433400|m|Just Friends|2005|6.2|Comedy,Romance
+tt0110955|m|The Ref|1994|6.9|Comedy,Crime,Drama
+tt0110538|m|Mixed Nuts|1994|5.4|Comedy,Drama
+tt21328106|m|Candy Cane Lane|2023|5.6|Comedy,Family,Fantasy
+tt2396431|m|Dear Santa|2024|5.4|Comedy,Fantasy
+tt24429218|m|Genie|2023|5.9|Comedy,Fantasy
+tt1268799|m|A Very Harold & Kumar Christmas|2011|6.2|Adventure,Comedy
+tt4649416|m|Almost Christmas|2016|6.2|Comedy,Drama,Romance
+tt0293815|m|Friday After Next|2002|5.8|Comedy,Drama
+tt31998881|m|Oh. What. Fun.|2025|5.3|Comedy
+tt0356680|m|The Family Stone|2005|6.3|Comedy,Drama,Romance
+tt1798603|m|Bad Santa 2|2016|5.6|Comedy,Crime,Drama
+## Romance by the tree
+tt0314331|m|Love Actually|2003|7.5|Comedy,Drama,Romance
+tt0457939|m|The Holiday|2006|7.0|Comedy,Romance
+tt0114924|m|While You Were Sleeping|1995|6.8|Comedy,Drama,Romance
+tt8623904|m|Last Christmas|2019|6.5|Comedy,Drama,Fantasy
+tt0240890|m|Serendipity|2001|6.9|Comedy,Romance
+tt8522006|m|Happiest Season|2020|6.6|Comedy,Romance
+tt9866072|m|Holidate|2020|6.2|Comedy,Romance
+tt1950235|m|Let It Snow|2019|5.9|Comedy,Romance
+tt8954732|m|The Princess Switch|2018|6.1|Comedy,Drama,Family
+tt7608418|m|A Christmas Prince|2017|5.8|Comedy,Family,Romance
+tt10060094|m|The Knight Before Christmas|2019|5.6|Adventure,Comedy,Drama
+tt10752004|m|Love Hard|2021|6.3|Comedy,Romance
+tt14715170|m|Falling for Christmas|2022|5.3|Comedy,Romance
+tt32359447|m|Hot Frosty|2024|5.3|Comedy,Fantasy,Romance
+tt31022050|m|Our Little Secret|2024|5.7|Comedy,Romance
+tt20502488|m|Meet Me Next Christmas|2024|5.7|Comedy,Romance
+tt32368345|m|The Merry Gentlemen|2024|4.9|Comedy,Music,Romance
+tt14315756|m|Single All the Way|2021|6.2|Comedy,Drama,Romance
+tt33053440|m|Champagne Problems|2025|6.0|Comedy,Romance
+tt0243155|m|Bridget Jones's Diary|2001|6.8|Comedy,Drama,Romance
+tt2402927|m|Carol|2015|7.3|Drama,Romance
+tt2083355|m|The Best Man Holiday|2013|6.6|Comedy,Drama,Romance
+tt0033045|m|The Shop Around the Corner|1940|8.0|Comedy,Drama,Romance
+tt0128853|m|You've Got Mail|1998|6.8|Comedy,Drama,Romance
+tt0108160|m|Sleepless in Seattle|1993|6.8|Comedy,Drama,Romance
+## Christmas with explosions
+tt0095016|m|Die Hard|1988|8.2|Action,Thriller
+tt0099423|m|Die Hard 2|1990|7.2|Action,Thriller
+tt0093409|m|Lethal Weapon|1987|7.6|Action,Crime,Thriller
+tt12003946|m|Violent Night|2022|6.7|Action,Comedy,Thriller
+tt21382296|m|Carry-On|2024|6.5|Action,Crime,Thriller
+tt0373469|m|Kiss Kiss Bang Bang|2005|7.4|Comedy,Crime,Mystery
+tt0116908|m|The Long Kiss Goodnight|1996|6.8|Action,Crime,Drama
+tt0103776|m|Batman Returns|1992|7.1|Action,Crime,Fantasy
+tt1300854|m|Iron Man 3|2013|7.1|Action,Adventure
+tt0780536|m|In Bruges|2008|7.9|Comedy,Crime,Drama
+tt14948432|m|Red One|2024|6.2|Action,Adventure,Comedy
+tt10310140|m|Fatman|2020|5.9|Action,Adventure,Comedy
+tt15799866|m|Silent Night|2023|5.3|Action,Crime,Drama
+tt0184858|m|Reindeer Games|2000|5.8|Action,Crime,Thriller
+tt0120660|m|Enemy of the State|1998|7.3|Action,Thriller
+tt0119488|m|L.A. Confidential|1997|8.2|Crime,Drama,Mystery
+tt0083944|m|First Blood|1982|7.7|Action,Adventure,Thriller
+tt0064757|m|On Her Majesty's Secret Service|1969|6.7|Action,Adventure,Thriller
+tt0765443|m|Eastern Promises|2007|7.6|Crime,Drama,Thriller
+## The naughty list
+tt0087363|m|Gremlins|1984|7.3|Fantasy,Horror
+tt3850590|m|Krampus|2015|6.2|Comedy,Fantasy,Horror
+tt0071222|m|Black Christmas|1974|7.1|Horror,Mystery,Thriller
+tt1401143|m|Rare Exports|2010|6.6|Adventure,Fantasy,Horror
+tt4443658|m|Better Watch Out|2016|6.5|Comedy,Horror,Thriller
+tt6433880|m|Anna and the Apocalypse|2017|6.1|Comedy,Horror,Musical
+tt11628854|m|Silent Night|2021|5.8|Comedy,Drama,Horror
+tt0088117|m|Silent Night, Deadly Night|1984|5.8|Horror,Thriller
+tt27619382|m|It's a Wonderful Knife|2023|5.2|Comedy,Horror,Mystery
+tt27911000|m|Terrifier 3|2024|6.2|Horror
+tt7347846|m|The Lodge|2019|6.0|Drama,Horror,Mystery
+tt3688406|m|A Christmas Horror Story|2015|5.8|Fantasy,Horror,Mystery
+tt0804516|m|P2|2007|5.9|Crime,Horror,Thriller
+tt0081793|m|Christmas Evil|1980|5.5|Horror,Thriller
+tt10481868|m|Black Christmas|2019|3.6|Horror,Mystery,Thriller
+tt22042742|m|Christmas Bloody Christmas|2022|5.1|Comedy,Horror
+tt0308152|m|Dead End|2003|6.4|Adventure,Horror,Mystery
+tt0393685|m|Santa's Slay|2005|5.4|Comedy,Fantasy,Horror
+## Golden oldies
+tt0038650|m|It's a Wonderful Life|1946|8.6|Drama,Family,Fantasy
+tt0039628|m|Miracle on 34th Street|1947|7.9|Comedy,Drama,Family
+tt0047673|m|White Christmas|1954|7.6|Comedy,Musical,Romance
+tt0044008|m|A Christmas Carol|1951|8.1|Drama,Family,Fantasy
+tt0034862|m|Holiday Inn|1942|7.3|Comedy,Drama,Music
+tt0039190|m|The Bishop's Wife|1947|7.6|Comedy,Drama,Fantasy
+tt0037059|m|Meet Me in St. Louis|1944|7.5|Comedy,Drama,Family
+tt0033045|m|The Shop Around the Corner|1940|8.0|Comedy,Drama,Romance
+tt0037595|m|Christmas in Connecticut|1945|7.3|Comedy,Romance
+tt0053604|m|The Apartment|1960|8.3|Comedy,Drama,Romance
+tt0066344|m|Scrooge|1970|7.5|Drama,Family,Fantasy
+tt0029992|m|A Christmas Carol|1938|7.5|Drama,Family,Fantasy
+tt0087056|m|A Christmas Carol|1984|7.8|Drama,Family,Fantasy
+tt0032981|m|Remember the Night|1940|7.5|Comedy,Drama,Romance
+tt0041473|m|Holiday Affair|1949|7.1|Comedy,Drama,Family
+tt0033874|m|The Man Who Came to Dinner|1941|7.5|Comedy,Romance
+tt0048801|m|We're No Angels|1955|7.3|Comedy,Crime,Romance
+tt0039502|m|It Happened on Fifth Avenue|1947|7.6|Comedy,Music,Romance
+tt0037536|m|The Bells of St. Mary's|1945|7.2|Drama
+## Christmas episodes
+tt0386676|s|The Office|2005|9.0|Comedy|2|10|Christmas Party
+tt0386676|s|The Office|2005|9.0|Comedy|3|10|A Benihana Christmas
+tt0096657|s|Mr. Bean|1990|8.6|Comedy,Family|1|7|Merry Christmas Mr. Bean
+tt0108778|s|Friends|1994|8.8|Comedy,Romance|7|10|The One With The Holiday Armadillo
+tt0096697|s|The Simpsons|1989|8.6|Animation,Comedy|1|1|Simpsons Roasting on an Open Fire
+tt0096697|s|The Simpsons|1989|8.6|Animation,Comedy|22|8|The Fight Before Christmas
+tt0387764|s|Peep Show|2003|8.7|Comedy|7|5|Seasonal Beatings
+tt2467372|s|Brooklyn Nine-Nine|2013|8.4|Comedy,Crime|3|10|Yippie Kayak
+tt0908454|s|Gavin & Stacey|2007|8.2|Comedy,Drama,Romance|0|1|Christmas Special 2008
+tt0129711|s|The Royle Family|1998|8.2|Comedy|2|7|Christmas with the Royle Family
+tt0290978|s|The Office|2001|8.5|Comedy,Drama|0|1|Christmas Special (part 1)
+tt0290978|s|The Office|2001|8.5|Comedy,Drama|0|2|Christmas Special (part 2)
+tt0111958|s|Father Ted|1995|8.6|Comedy|0|1|A Christmassy Ted
+tt0108981|s|The Vicar of Dibley|1994|8.0|Comedy|0|2|The Christmas Lunch Incident
+tt0081912|s|Only Fools and Horses|1981|9.0|Comedy|0|9|The Jolly Boys' Outing
+tt0081912|s|Only Fools and Horses|1981|9.0|Comedy|0|15|Heroes and Villains
+tt0436992|s|Doctor Who|2005|8.5|Adventure,Drama,Sci-Fi|0|2|The Christmas Invasion
+tt0436992|s|Doctor Who|2005|8.5|Adventure,Drama,Sci-Fi|0|34|A Christmas Carol
+tt2085059|s|Black Mirror|2011|8.7|Crime,Drama,Mystery|0|1|White Christmas
+tt1439629|s|Community|2009|8.5|Comedy|2|11|Abed's Uncontrollable Christmas
+tt0472954|s|It's Always Sunny in Philadelphia|2005|8.8|Comedy|6|13|A Very Sunny Christmas
+tt14452776|s|The Bear|2022|8.5|Comedy,Drama|2|6|Fishes
+tt10986410|s|Ted Lasso|2020|8.7|Comedy,Sport|2|4|Carol of the Bells
+tt0121955|s|South Park|1997|8.7|Animation,Comedy|8|14|Woodland Critter Christmas
+tt0149460|s|Futurama|1999|8.5|Animation,Comedy,Sci-Fi & Fantasy|2|8|Xmas Story
+tt1844923|s|Friday Night Dinner|2011|8.2|Comedy|0|1|Christmas
+tt8594324|s|Ghosts|2019|8.4|Comedy,Fantasy|0|8|The Ghost of Christmas
+tt4082744|s|Detectorists|2014|8.6|Comedy|0|1|Christmas Special 2015
+tt1086191|s|Outnumbered|2007|8.1|Comedy,Drama|0|35|The Robbers
+tt0862614|s|Not Going Out|2006|7.6|Comedy|7|10|Christmas Special
+tt2674806|s|Inside No. 9|2014|8.5|Comedy,Crime,Drama|0|1|The Devil of Christmas
+tt0098904|s|Seinfeld|1989|8.8|Comedy|9|10|The Strike
+tt0106179|s|The X-Files|1993|8.6|Adventure,Crime,Drama|6|6|How The Ghosts Stole Christmas
+tt1442437|s|Modern Family|2009|8.5|Comedy,Drama,Romance|3|10|Express Christmas
+tt1561755|s|Bob's Burgers|2011|8.2|Animation,Comedy|4|8|Christmas in the Car
+tt0496424|s|30 Rock|2006|8.3|Comedy|2|9|Ludachristmas
+tt1606375|s|Downton Abbey|2010|8.7|Drama,Romance|0|2|Christmas at Downton Abbey
+tt0071036|s|Porridge|1974|8.3|Comedy,Crime|2|7|No Way Out
+tt0075511|s|The Good Life|1975|8.0|Comedy|0|1|Silly, but It's Fun... (1977 Christmas Special)
+tt4793190|s|Upstart Crow|2016|7.7|Comedy,History|0|2|A Crow Christmas Carol
+tt1819022|s|Mrs. Brown's Boys|2011|7.1|Comedy|0|3|Mammy Christmas
+## Specials and series
+tt17163970|m|Wallace & Gromit: Vengeance Most Fowl|2024|7.5|Animation,Adventure,Comedy
+tt0108598|m|The Wrong Trousers|1993|8.4|Animation,Short,Comedy
+tt1118511|m|A Matter of Loaf and Death|2008|7.6|Animation,Short,Comedy
+tt0094754|m|Blackadder's Christmas Carol|1988|8.0|Short,Comedy
+tt7686464|s|A Christmas Carol|2019|7.3|Drama,Fantasy
+tt1461418|m|The Gruffalo|2009|7.5|Animation,Family
+tt10160804|s|Hawkeye|2021|7.4|Action,Adventure,Crime
+tt17047510|s|The Santa Clauses|2022|6.4|Comedy,Drama,Family
+tt1758589|s|Dash & Lily|2020|7.5|Comedy,Drama,Romance
+tt10069398|s|Home for Christmas|2019|7.7|Comedy,Drama,Romance
+tt13623136|m|The Guardians of the Galaxy Holiday Special|2022|6.9|Action,Adventure,Comedy
+tt32135296|s|A Ghost Story for Christmas|1971|7.7|Drama
+tt1983079|s|Call the Midwife|2012|8.6|Drama,History
+## Not quite Christmas films
+tt0241527|m|Harry Potter and the Sorcerer's Stone|2001|7.7|Adventure,Family,Fantasy
+tt0363771|m|The Chronicles of Narnia: The Lion, the Witch and the Wardrobe|2005|6.9|Adventure,Family,Fantasy
+tt14849194|m|The Holdovers|2023|7.9|Comedy,Drama
+tt3281548|m|Little Women|2019|7.7|Drama,Romance
+tt0110367|m|Little Women|1994|7.3|Drama,Family,Romance
+tt0388473|m|Tokyo Godfathers|2003|7.8|Animation,Adventure,Comedy
+tt0053604|m|The Apartment|1960|8.3|Comedy,Drama,Romance
+tt0120663|m|Eyes Wide Shut|1999|7.5|Drama,Mystery,Thriller
+tt0120737|m|The Lord of the Rings: The Fellowship of the Ring|2001|8.9|Adventure,Drama,Fantasy
+tt1109624|m|Paddington|2014|7.3|Adventure,Comedy,Family
+tt4468740|m|Paddington 2|2017|7.8|Adventure,Comedy,Family
+tt0059742|m|The Sound of Music|1965|8.1|Biography,Drama,Family
+tt0032138|m|The Wizard of Oz|1939|8.1|Adventure,Family,Fantasy
+tt0062803|m|Chitty Chitty Bang Bang|1968|7.0|Adventure,Family,Fantasy
+tt0057115|m|The Great Escape|1963|8.2|Adventure,Drama,Thriller
+tt6166392|m|Wonka|2023|6.9|Adventure,Comedy,Drama
+tt0058331|m|Mary Poppins|1964|7.8|Comedy,Family,Fantasy
+tt8946378|m|Knives Out|2019|7.9|Comedy,Crime,Drama
+# newyear
+## Ring it in
+tt0098635|m|When Harry Met Sally...|1989|7.7|Comedy,Drama,Romance
+tt0243155|m|Bridget Jones's Diary|2001|6.8|Comedy,Drama,Romance
+tt1598822|m|New Year's Eve|2011|5.6|Comedy,Romance
+tt0086465|m|Trading Places|1983|7.5|Comedy
+tt2194499|m|About Time|2013|7.8|Comedy,Drama,Fantasy
+tt0053604|m|The Apartment|1960|8.3|Comedy,Drama,Romance
+tt0097428|m|Ghostbusters II|1989|6.6|Action,Comedy,Fantasy
+tt0108160|m|Sleepless in Seattle|1993|6.8|Comedy,Drama,Romance
+tt0069113|m|The Poseidon Adventure|1972|7.1|Action,Adventure,Drama
+tt0114558|m|Strange Days|1995|7.2|Crime,Drama,Sci-Fi
+tt0113101|m|Four Rooms|1995|6.7|Comedy
+tt0137338|m|200 Cigarettes|1999|6.0|Comedy,Drama,Romance
+tt0475293|m|High School Musical|2006|5.7|Comedy,Drama,Family
+tt0110074|m|The Hudsucker Proxy|1994|7.2|Comedy,Drama,Fantasy
+tt0050105|m|An Affair to Remember|1957|7.4|Drama,Romance
+tt0137494|m|Entrapment|1999|6.3|Action,Crime,Romance
+tt5776858|m|Phantom Thread|2017|7.4|Drama,Romance
+tt1706620|m|Snowpiercer|2013|7.1|Action,Drama,Sci-Fi
+tt2402927|m|Carol|2015|7.3|Drama,Romance
+tt27218960|m|Y2K|2024|4.7|Comedy,Horror,Sci-Fi
+tt0146675|m|End of Days|1999|5.8|Action,Fantasy,Horror
+tt0015864|m|The Gold Rush|1925|8.1|Adventure,Comedy,Drama
+tt0989000|m|In Search of a Midnight Kiss|2007|7.2|Comedy,Romance
+tt2334649|m|Fruitvale Station|2013|7.5|Biography,Crime,Drama
+## A fresh start
+tt0107048|m|Groundhog Day|1993|8.0|Comedy,Drama,Fantasy
+tt0359950|m|The Secret Life of Walter Mitty|2013|7.3|Adventure,Comedy,Drama
+tt1068680|m|Yes Man|2008|6.8|Comedy,Romance
+tt2883512|m|Chef|2014|7.3|Adventure,Comedy,Drama
+tt0075148|m|Rocky|1976|8.1|Drama,Sport
+tt2948372|m|Soul|2020|8.0|Animation,Adventure,Comedy
+tt0454921|m|The Pursuit of Happyness|2006|8.0|Biography,Drama
+tt0250494|m|Legally Blonde|2001|6.5|Comedy,Romance
+tt1135503|m|Julie & Julia|2009|7.0|Biography,Drama,Romance
+tt2305051|m|Wild|2014|7.1|Adventure,Biography,Drama
+tt0449059|m|Little Miss Sunshine|2006|7.8|Comedy,Drama
+tt0332379|m|School of Rock|2003|7.2|Comedy,Music
+tt9484998|m|Palm Springs|2020|7.4|Comedy,Fantasy,Mystery
+tt1083452|m|Eddie the Eagle|2015|7.3|Adventure,Biography,Comedy
+tt4468740|m|Paddington 2|2017|7.8|Adventure,Comedy,Family
+tt0119217|m|Good Will Hunting|1997|8.4|Drama,Romance
+tt3076658|m|Creed|2015|7.6|Action,Drama,Sport
+tt0116695|m|Jerry Maguire|1996|7.3|Comedy,Drama,Romance
+tt6710474|m|Everything Everywhere All at Once|2022|7.7|Action,Adventure,Comedy
+tt2361509|m|The Intern|2015|7.1|Comedy,Drama
+## Big ones for the days off
+tt0120737|m|The Lord of the Rings: The Fellowship of the Ring|2001|8.9|Adventure,Drama,Fantasy
+tt0167261|m|The Lord of the Rings: The Two Towers|2002|8.8|Adventure,Drama,Fantasy
+tt0167260|m|The Lord of the Rings: The Return of the King|2003|9.0|Adventure,Drama,Fantasy
+tt0068646|m|The Godfather|1972|9.2|Crime,Drama
+tt0071562|m|The Godfather Part II|1974|9.0|Crime,Drama
+tt0056172|m|Lawrence of Arabia|1962|8.3|Adventure,Biography,Drama
+tt1160419|m|Dune|2021|8.0|Action,Adventure,Drama
+tt15239678|m|Dune: Part Two|2024|8.4|Action,Adventure,Drama
+tt15398776|m|Oppenheimer|2023|8.2|Biography,Drama,History
+tt0120338|m|Titanic|1997|8.0|Drama,Romance
+tt0060196|m|The Good, the Bad and the Ugly|1966|8.8|Adventure,Drama,Western
+tt0816692|m|Interstellar|2014|8.7|Adventure,Sci-Fi
+tt0031381|m|Gone with the Wind|1939|8.2|Drama,Romance,War
+tt0113277|m|Heat|1995|8.3|Action,Crime,Drama
+tt0172495|m|Gladiator|2000|8.5|Action,Adventure,Drama
+tt0047478|m|Seven Samurai|1954|8.6|Action,Drama
+## Series to start
+tt7366338|s|Chernobyl|2019|9.3|Drama,History,Thriller
+tt0185906|s|Band of Brothers|2001|9.4|Action,Drama,History
+tt5875444|s|Slow Horses|2022|8.4|Drama,Thriller
+tt11280740|s|Severance|2022|8.6|Drama,Mystery,Sci-Fi
+tt14452776|s|The Bear|2022|8.5|Comedy,Drama
+tt2788316|s|Shogun|2024|8.6|Action,Adventure,Drama
+tt9253284|s|Andor|2022|8.6|Adventure,Drama,Fantasy
+tt0903747|s|Breaking Bad|2008|9.5|Crime,Drama,Thriller
+tt10986410|s|Ted Lasso|2020|8.7|Comedy,Sport
+tt11126994|s|Arcane|2021|9.0|Animation,Action,Adventure
+tt7660850|s|Succession|2018|8.8|Comedy,Drama
+tt0141842|s|The Sopranos|1999|9.2|Crime,Drama
+tt2356777|s|True Detective|2014|8.8|Crime,Drama,Mystery
+tt5687612|s|Fleabag|2016|8.7|Comedy,Drama
+tt31806037|s|Adolescence|2025|8.1|Crime,Drama,Thriller
+tt3581920|s|The Last of Us|2023|8.4|Action,Adventure,Drama
+tt2303687|s|Line of Duty|2012|8.7|Crime,Drama,Mystery
+tt2442560|s|Peaky Blinders|2013|8.7|Crime,Drama
+# valentines
+## Romcoms
+tt0098635|m|When Harry Met Sally...|1989|7.7|Comedy,Drama,Romance
+tt0125439|m|Notting Hill|1999|7.2|Comedy,Drama,Romance
+tt0147800|m|10 Things I Hate About You|1999|7.4|Comedy,Drama,Romance
+tt1570728|m|Crazy, Stupid, Love.|2011|7.4|Comedy,Drama,Romance
+tt0109831|m|Four Weddings and a Funeral|1994|7.1|Comedy,Drama,Romance
+tt0100405|m|Pretty Woman|1990|7.1|Comedy,Romance
+tt0251127|m|How to Lose a Guy in 10 Days|2003|6.6|Comedy,Romance
+tt0243155|m|Bridget Jones's Diary|2001|6.8|Comedy,Drama,Romance
+tt0108160|m|Sleepless in Seattle|1993|6.8|Comedy,Drama,Romance
+tt0128853|m|You've Got Mail|1998|6.8|Comedy,Drama,Romance
+tt1041829|m|The Proposal|2009|6.8|Comedy,Drama,Romance
+tt3104988|m|Crazy Rich Asians|2018|6.9|Comedy,Drama,Romance
+tt0343660|m|50 First Dates|2004|6.8|Comedy,Drama,Romance
+tt0386588|m|Hitch|2005|6.6|Comedy,Romance
+tt0119738|m|My Best Friend's Wedding|1997|6.4|Comedy,Drama,Romance
+tt0800039|m|Forgetting Sarah Marshall|2008|7.1|Comedy,Drama,Romance
+tt9484998|m|Palm Springs|2020|7.4|Comedy,Fantasy,Mystery
+tt15893750|m|Rye Lane|2023|7.2|Comedy,Drama,Romance
+tt26047818|m|Anyone But You|2023|6.1|Comedy,Romance
+tt5462602|m|The Big Sick|2017|7.5|Comedy,Drama,Romance
+tt2139881|m|Long Shot|2019|6.8|Comedy,Romance
+tt0112697|m|Clueless|1995|6.9|Comedy,Romance
+tt1638002|m|Love, Rosie|2014|7.1|Comedy,Romance
+tt0093565|m|Moonstruck|1987|7.2|Comedy,Drama,Romance
+tt0129387|m|There's Something About Mary|1998|7.1|Comedy,Romance
+tt0107048|m|Groundhog Day|1993|8.0|Comedy,Drama,Fantasy
+tt32063050|m|Bridget Jones: Mad About the Boy|2025|6.5|Comedy,Drama,Romance
+tt0314331|m|Love Actually|2003|7.5|Comedy,Drama,Romance
+## Big romances
+tt0332280|m|The Notebook|2004|7.8|Drama,Romance
+tt0120338|m|Titanic|1997|8.0|Drama,Romance
+tt0414387|m|Pride & Prejudice|2005|7.8|Drama,Romance
+tt3783958|m|La La Land|2016|8.0|Comedy,Drama,Music
+tt2194499|m|About Time|2013|7.8|Comedy,Drama,Fantasy
+tt0034583|m|Casablanca|1942|8.5|Drama,Romance,War
+tt0112471|m|Before Sunrise|1995|8.1|Comedy,Drama,Romance
+tt0381681|m|Before Sunset|2004|8.1|Drama,Romance
+tt0092890|m|Dirty Dancing|1987|7.1|Drama,Music,Romance
+tt0099653|m|Ghost|1990|7.1|Drama,Fantasy,Romance
+tt0117509|m|Romeo + Juliet|1996|6.7|Drama,Romance
+tt0203009|m|Moulin Rouge!|2001|7.5|Drama,Musical,Romance
+tt0783233|m|Atonement|2007|7.8|Drama,Mystery,Romance
+tt0114388|m|Sense and Sensibility|1995|7.7|Drama,Romance
+tt0089755|m|Out of Africa|1985|7.2|Biography,Drama,Romance
+tt0116209|m|The English Patient|1996|7.4|Drama,Romance,War
+tt2381111|m|Brooklyn|2015|7.5|Drama,Romance
+tt13238346|m|Past Lives|2023|7.8|Drama,Romance
+tt0118694|m|In the Mood for Love|2000|8.0|Drama,Romance
+tt5726616|m|Call Me by Your Name|2017|7.8|Drama,Romance
+tt8613070|m|Portrait of a Lady on Fire|2019|8.0|Drama,Romance
+tt0388795|m|Brokeback Mountain|2005|7.7|Drama,Romance
+tt0046250|m|Roman Holiday|1953|8.0|Comedy,Drama,Romance
+tt0093779|m|The Princess Bride|1987|8.0|Adventure,Comedy,Family
+tt0138097|m|Shakespeare in Love|1998|7.1|Comedy,Drama,History
+tt1563738|m|One Day|2011|7.0|Drama,Romance
+tt1517451|m|A Star Is Born|2018|7.6|Drama,Music,Romance
+tt2402927|m|Carol|2015|7.3|Drama,Romance
+## Bring tissues
+tt0431308|m|P.S. I Love You|2007|7.0|Comedy,Drama,Romance
+tt2674426|m|Me Before You|2016|7.4|Drama,Romance
+tt2582846|m|The Fault in Our Stars|2014|7.6|Drama,Romance
+tt0281358|m|A Walk to Remember|2002|7.3|Drama,Romance
+tt0452694|m|The Time Traveler's Wife|2009|7.1|Drama,Fantasy,Romance
+tt27131358|m|We Live in Time|2024|7.0|Drama,Romance
+tt0989757|m|Dear John|2010|6.3|Drama,Romance,War
+tt0338013|m|Eternal Sunshine of the Spotless Mind|2004|8.3|Drama,Romance,Sci-Fi
+tt1120985|m|Blue Valentine|2010|7.3|Drama,Romance
+tt1049413|m|Up|2009|8.3|Animation,Adventure,Comedy
+tt1798709|m|Her|2013|7.9|Drama,Romance,Sci-Fi
+tt1334260|m|Never Let Me Go|2010|7.1|Drama,Romance,Sci-Fi
+tt21192142|m|All of Us Strangers|2023|7.6|Drama,Romance
+tt6472976|m|Five Feet Apart|2019|7.2|Drama,Romance
+## Series to share
+tt9059760|s|Normal People|2020|8.4|Drama,Romance
+tt8740790|s|Bridgerton|2020|7.5|Drama,Romance
+tt16283804|s|One Day|2024|8.0|Comedy,Drama,Romance
+tt26933824|s|Nobody Wants This|2024|7.7|Comedy,Drama,Romance
+tt5687612|s|Fleabag|2016|8.7|Comedy,Drama
+tt3006802|s|Outlander|2014|8.3|Adventure,Drama,Fantasy
+tt10638036|s|Heartstopper|2022|8.5|Drama,Romance
+tt10801368|s|Starstruck|2021|7.5|Comedy,Romance
+tt0112130|s|Pride and Prejudice|1995|8.8|Drama,Romance
+tt0908454|s|Gavin & Stacey|2007|8.2|Comedy,Drama,Romance
+tt8543390|s|Modern Love|2019|7.9|Comedy,Drama,Romance
+tt4061080|s|Love|2016|7.6|Comedy,Drama,Romance
+tt18228732|s|Colin from Accounts|2022|8.1|Comedy,Drama,Romance
+tt4051832|s|Lovesick|2014|8.0|Comedy
+tt8962124|s|Emily in Paris|2020|6.8|Comedy,Drama,Romance
+## Love gone wrong
+tt2267998|m|Gone Girl|2014|8.1|Drama,Mystery,Thriller
+tt0093010|m|Fatal Attraction|1987|6.9|Drama,Thriller
+tt0100157|m|Misery|1990|7.8|Drama,Thriller
+tt13403046|m|Fresh|2022|6.7|Comedy,Horror,Romance
+tt7653254|m|Marriage Story|2019|7.9|Drama,Romance
+tt0097493|m|Heathers|1988|7.1|Comedy,Crime
+tt0098621|m|The War of the Roses|1989|6.9|Comedy,Romance
+tt0082782|m|My Bloody Valentine|1981|6.3|Horror,Mystery,Thriller
+tt32558992|m|Heart Eyes|2025|6.0|Comedy,Horror,Mystery
+tt26584495|m|Companion|2025|6.9|Sci-Fi,Thriller
+tt5776858|m|Phantom Thread|2017|7.4|Drama,Romance
+tt0103772|m|Basic Instinct|1992|7.1|Drama,Mystery,Romance
+tt1022603|m|500 Days of Summer|2009|7.6|Comedy,Drama,Romance
+tt0376541|m|Closer|2004|7.1|Drama,Romance
+tt7335184|s|You|2018|7.6|Crime,Drama,Romance
+# easter
+## Bunnies, eggs and chocolate
+tt1411704|m|Hop|2011|5.4|Animation,Adventure,Comedy
+tt5117670|m|Peter Rabbit|2018|6.6|Animation,Adventure,Comedy
+tt8376234|m|Peter Rabbit 2: The Runaway|2021|6.2|Animation,Adventure,Comedy
+tt0312004|m|Wallace & Gromit: The Curse of the Were-Rabbit|2005|7.5|Animation,Adventure,Comedy
+tt1446192|m|Rise of the Guardians|2012|7.2|Animation,Action,Adventure
+tt0067992|m|Willy Wonka & the Chocolate Factory|1971|7.8|Adventure,Comedy,Family
+tt0367594|m|Charlie and the Chocolate Factory|2005|6.7|Adventure,Comedy,Family
+tt6166392|m|Wonka|2023|6.9|Adventure,Comedy,Drama
+tt2948356|m|Zootopia|2016|8.0|Animation,Action,Adventure
+tt0096438|m|Who Framed Roger Rabbit|1988|7.7|Animation,Adventure,Comedy
+tt0078480|m|Watership Down|1978|7.5|Animation,Adventure,Drama
+tt0120630|m|Chicken Run|2000|7.1|Animation,Adventure,Comedy
+tt8337264|m|Chicken Run: Dawn of the Nugget|2023|6.3|Animation,Adventure,Comedy
+tt0241303|m|Chocolat|2000|7.2|Drama,Romance
+tt0071679|m|It's the Easter Beagle, Charlie Brown!|1974|7.7|Animation,Short,Comedy
+tt0249577|m|Here Comes Peter Cottontail|1971|7.4|Animation,Adventure,Comedy
+tt0034492|m|Bambi|1942|7.3|Animation,Adventure,Drama
+tt0112431|m|Babe|1995|6.9|Comedy,Drama,Family
+tt2709768|m|The Secret Life of Pets|2016|6.6|Animation,Adventure,Comedy
+tt0384696|m|Winnie the Pooh: Springtime with Roo|2004|6.5|Animation,Adventure,Comedy,Drama
+tt0482546|m|Miss Potter|2006|7.0|Biography,Drama,Romance
+tt0040308|m|Easter Parade|1948|7.3|Musical,Romance
+## Easter epics
+tt0120794|m|The Prince of Egypt|1998|7.3|Animation,Adventure,Drama
+tt0052618|m|Ben-Hur|1959|8.1|Adventure,Drama
+tt0049833|m|The Ten Commandments|1956|7.9|Adventure,Drama,Family
+tt0335345|m|The Passion of the Christ|2004|7.3|Drama
+tt0070239|m|Jesus Christ Superstar|1973|7.4|Drama,History,Musical
+tt0079470|m|Monty Python's Life of Brian|1979|8.0|Comedy
+tt0055047|m|King of Kings|1961|7.0|Biography,Drama
+tt0059245|m|The Greatest Story Ever Told|1965|6.5|Biography,Drama,History
+tt0075520|s|Jesus of Nazareth|1977|8.5|Biography,Drama,History
+tt5622316|s|The Chosen|2017|9.1|Biography,Drama,History
+tt3231054|m|Risen|2016|6.4|Action,Drama,History
+tt0095497|m|The Last Temptation of Christ|1988|7.5|Drama
+tt0046247|m|The Robe|1953|6.7|Drama,History,Romance
+tt0055774|m|Barabbas|1961|6.9|Biography,Drama,History
+tt0054331|m|Spartacus|1960|7.9|Adventure,Biography,Drama
+tt0172495|m|Gladiator|2000|8.5|Action,Adventure,Drama
+## Bank holiday adventures
+tt0082971|m|Raiders of the Lost Ark|1981|8.4|Adventure
+tt0097576|m|Indiana Jones and the Last Crusade|1989|8.2|Adventure
+tt0057115|m|The Great Escape|1963|8.2|Adventure,Drama,Thriller
+tt0064505|m|The Italian Job|1969|7.2|Action,Comedy,Crime
+tt0058777|m|Zulu|1964|7.7|Drama,History,War
+tt0107290|m|Jurassic Park|1993|8.2|Adventure,Sci-Fi
+tt0088763|m|Back to the Future|1985|8.5|Adventure,Comedy,Sci-Fi
+tt0089218|m|The Goonies|1985|7.7|Adventure,Comedy,Family
+tt0120616|m|The Mummy|1999|7.1|Action,Adventure,Fantasy
+tt0058150|m|Goldfinger|1964|7.7|Action,Adventure,Thriller
+tt0076759|m|Star Wars|1977|8.6|Action,Adventure,Fantasy
+tt0113497|m|Jumanji|1995|7.1|Adventure,Comedy,Family
+tt0102057|m|Hook|1991|6.8|Adventure,Comedy,Family
+tt0059742|m|The Sound of Music|1965|8.1|Biography,Drama,Family
+tt0325980|m|Pirates of the Caribbean: The Curse of the Black Pearl|2003|8.1|Action,Adventure,Fantasy
+tt1109624|m|Paddington|2014|7.3|Adventure,Comedy,Family
+tt0126029|m|Shrek|2001|7.9|Animation,Adventure,Comedy
+tt0241527|m|Harry Potter and the Sorcerer's Stone|2001|7.7|Adventure,Family,Fantasy
+tt2906216|m|Dungeons & Dragons: Honor Among Thieves|2023|7.2|Action,Adventure,Comedy
+tt0059797|m|Those Magnificent Men in Their Flying Machines|1965|7.0|Adventure,Comedy,Family
+# summer
+## Summer blockbusters
+tt0073195|m|Jaws|1975|8.1|Adventure,Drama,Horror
+tt0107290|m|Jurassic Park|1993|8.2|Adventure,Sci-Fi
+tt0092099|m|Top Gun|1986|7.0|Action,Drama
+tt1745960|m|Top Gun: Maverick|2022|8.2|Action,Drama
+tt0116629|m|Independence Day|1996|7.0|Action,Adventure,Sci-Fi
+tt0117998|m|Twister|1996|6.6|Action,Adventure,Thriller
+tt12584954|m|Twisters|2024|6.5|Action,Adventure,Thriller
+tt0119654|m|Men in Black|1997|7.3|Action,Adventure,Comedy
+tt1392190|m|Mad Max: Fury Road|2015|8.1|Action,Adventure,Sci-Fi
+tt0082971|m|Raiders of the Lost Ark|1981|8.4|Adventure
+tt0111257|m|Speed|1994|7.3|Action,Adventure,Thriller
+tt0103064|m|Terminator 2: Judgment Day|1991|8.6|Action,Adventure,Sci-Fi
+tt0106977|m|The Fugitive|1993|7.8|Action,Crime,Drama
+tt0088763|m|Back to the Future|1985|8.5|Adventure,Comedy,Sci-Fi
+tt0468569|m|The Dark Knight|2008|9.1|Crime,Thriller
+tt0325980|m|Pirates of the Caribbean: The Curse of the Black Pearl|2003|8.1|Action,Adventure,Fantasy
+tt1517268|m|Barbie|2023|6.8|Adventure,Comedy,Fantasy
+tt16311594|m|F1: The Movie|2025|7.6|Drama,Sport
+tt5950044|m|Superman|2025|7.0|Action,Adventure,Sci-Fi
+tt6263850|m|Deadpool & Wolverine|2024|7.5|Action,Adventure,Comedy
+tt0120591|m|Armageddon|1998|6.7|Action,Adventure,Sci-Fi
+tt2015381|m|Guardians of the Galaxy|2014|8.0|Action,Adventure,Comedy
+## Sun, sand and sea
+tt0795421|m|Mamma Mia!|2008|6.5|Comedy,Musical,Romance
+tt6911608|m|Mamma Mia! Here We Go Again|2018|6.6|Comedy,Musical,Romance
+tt12801262|m|Luca|2021|7.4|Animation,Adventure,Comedy
+tt3521164|m|Moana|2016|7.6|Animation,Adventure,Comedy
+tt0092890|m|Dirty Dancing|1987|7.1|Drama,Music,Romance
+tt0077631|m|Grease|1978|7.2|Comedy,Musical,Romance
+tt0134119|m|The Talented Mr. Ripley|1999|7.4|Crime,Drama,Thriller
+tt0102685|m|Point Break|1991|7.3|Action,Crime,Thriller
+tt0163978|m|The Beach|2000|6.6|Adventure,Drama,Romance
+tt5726616|m|Call Me by Your Name|2017|7.8|Drama,Romance
+tt19770238|m|Aftersun|2022|7.6|Drama
+tt0800039|m|Forgetting Sarah Marshall|2008|7.1|Comedy,Drama,Romance
+tt0300532|m|Blue Crush|2002|5.7|Drama,Romance,Sport
+tt0162222|m|Cast Away|2000|7.8|Adventure,Drama,Romance
+tt0343660|m|50 First Dates|2004|6.8|Comedy,Drama,Romance
+tt0060371|m|The Endless Summer|1966|7.6|Documentary,Sport
+tt0266543|m|Finding Nemo|2003|8.2|Animation,Adventure,Comedy
+tt0381681|m|Before Sunset|2004|8.1|Drama,Romance
+tt2209418|m|Before Midnight|2013|7.9|Drama,Romance
+tt0238112|m|Captain Corelli's Mandolin|2001|5.9|Drama,Music,Romance
+tt14109724|m|Ticket to Paradise|2022|6.1|Comedy,Drama,Romance
+tt0275847|m|Lilo & Stitch|2002|7.4|Animation,Adventure,Comedy
+tt2056771|m|A Bigger Splash|2015|6.4|Drama,Music,Thriller
+## Holidays gone wrong
+tt1716772|m|The Inbetweeners Movie|2011|6.7|Comedy
+tt0085995|m|National Lampoon's Vacation|1983|7.3|Adventure,Comedy
+tt1119646|m|The Hangover|2009|7.7|Comedy
+tt8772262|m|Midsommar|2019|7.1|Drama,Horror,Mystery
+tt4052882|m|The Shallows|2016|6.3|Drama,Horror,Thriller
+tt10954652|m|Old|2021|5.8|Drama,Mystery,Thriller
+tt1078940|m|Couples Retreat|2009|5.6|Comedy
+tt1723121|m|We're the Millers|2013|7.0|Comedy,Crime
+tt7322224|m|Triangle of Sadness|2022|7.2|Comedy,Drama
+tt2932536|m|47 Meters Down|2017|5.7|Horror,Mystery,Thriller
+tt2023690|m|Sightseers|2012|6.5|Adventure,Comedy,Crime
+tt27534307|m|Speak No Evil|2024|6.8|Drama,Horror,Thriller
+tt14253846|m|Speak No Evil|2022|6.7|Drama,Horror,Mystery
+tt0963794|m|The Ruins|2008|5.9|Adventure,Horror,Thriller
+tt0454970|m|Turistas|2006|5.4|Horror,Mystery,Thriller
+tt13406094|s|The White Lotus|2021|8.0|Comedy,Drama,Mystery
+tt2337840|s|Bad Education|2012|7.3|Comedy
+tt0959601|s|Benidorm|2007|7.6|Comedy
+tt0205177|m|Kevin & Perry Go Large|2000|5.8|Comedy,Music
+## That one summer
+tt0092005|m|Stand by Me|1986|8.1|Adventure,Drama
+tt0108037|m|The Sandlot|1993|7.8|Comedy,Drama,Family
+tt1748122|m|Moonrise Kingdom|2012|7.7|Adventure,Comedy,Drama
+tt0829482|m|Superbad|2007|7.6|Comedy
+tt0106677|m|Dazed and Confused|1993|7.6|Comedy
+tt1091722|m|Adventureland|2009|6.8|Comedy,Drama,Romance
+tt1727388|m|The Way Way Back|2013|7.4|Comedy,Drama
+tt1489887|m|Booksmart|2019|7.1|Comedy
+tt1396484|m|It|2017|7.3|Horror
+tt1650062|m|Super 8|2011|7.0|Action,Sci-Fi,Thriller
+tt0102492|m|My Girl|1991|6.9|Comedy,Drama,Family
+tt0114011|m|Now and Then|1995|6.8|Comedy,Drama,Romance
+tt2179116|m|The Kings of Summer|2013|7.1|Adventure,Comedy,Drama
+tt0243655|m|Wet Hot American Summer|2001|6.5|Comedy,Romance
+tt0069704|m|American Graffiti|1973|7.4|Comedy,Drama
+tt0845046|m|Son of Rambow|2007|7.0|Action,Adventure,Comedy
+tt0181875|m|Almost Famous|2000|7.9|Adventure,Comedy,Drama
+tt4574334|s|Stranger Things|2016|8.6|Drama,Fantasy,Horror
+tt14016500|s|The Summer I Turned Pretty|2022|7.2|Drama,Romance
+tt10293938|s|Outer Banks|2020|7.5|Action,Adventure,Crime
+tt9701940|m|Fear Street: Part Two - 1978|2021|6.7|Drama,Horror,Mystery
+tt0382189|m|My Summer of Love|2004|6.7|Drama,Romance
+# halloween
+## The classics
+tt0077651|m|Halloween|1978|7.7|Horror,Thriller
+tt0070047|m|The Exorcist|1973|8.1|Horror
+tt0081505|m|The Shining|1980|8.4|Drama,Horror
+tt0087800|m|A Nightmare on Elm Street|1984|7.4|Horror
+tt0054215|m|Psycho|1960|8.5|Drama,Horror,Mystery
+tt0072271|m|The Texas Chain Saw Massacre|1974|7.4|Horror
+tt0117571|m|Scream|1996|7.4|Horror,Mystery
+tt0084516|m|Poltergeist|1982|7.3|Horror,Thriller
+tt0084787|m|The Thing|1982|8.2|Horror,Mystery,Sci-Fi
+tt0078748|m|Alien|1979|8.4|Sci-Fi
+tt0074285|m|Carrie|1976|7.4|Horror
+tt0080761|m|Friday the 13th|1980|6.3|Horror,Mystery,Thriller
+tt0075005|m|The Omen|1976|7.5|Horror,Mystery
+tt0063522|m|Rosemary's Baby|1968|8.0|Drama,Horror
+tt0092991|m|Evil Dead II|1987|7.6|Comedy,Horror
+tt0063350|m|Night of the Living Dead|1968|7.8|Horror,Thriller
+tt0076786|m|Suspiria|1977|7.3|Horror
+tt0093177|m|Hellraiser|1987|6.9|Horror,Thriller
+tt0103919|m|Candyman|1992|6.8|Horror,Thriller
+tt0185937|m|The Blair Witch Project|1999|6.5|Horror,Mystery
+tt0102926|m|The Silence of the Lambs|1991|8.6|Crime,Drama,Horror
+tt0070917|m|The Wicker Man|1973|7.5|Horror,Mystery,Thriller
+tt0056869|m|The Birds|1963|7.6|Drama,Horror,Mystery
+tt0094862|m|Child's Play|1988|6.7|Horror,Thriller
+tt0082010|m|An American Werewolf in London|1981|7.5|Comedy,Horror
+tt0091064|m|The Fly|1986|7.6|Drama,Horror,Sci-Fi
+tt0103874|m|Bram Stoker's Dracula|1992|7.4|Fantasy,Horror,Romance
+tt0069995|m|Don't Look Now|1973|7.1|Drama,Horror,Mystery
+## Not too scary
+tt0107120|m|Hocus Pocus|1993|6.9|Comedy,Family,Fantasy
+tt11909878|m|Hocus Pocus 2|2022|6.0|Comedy,Family,Fantasy
+tt0094721|m|Beetlejuice|1988|7.4|Comedy,Fantasy
+tt2049403|m|Beetlejuice Beetlejuice|2024|6.6|Comedy,Fantasy,Horror
+tt0087332|m|Ghostbusters|1984|7.8|Action,Comedy,Fantasy
+tt0101272|m|The Addams Family|1991|7.0|Comedy,Fantasy
+tt0106220|m|Addams Family Values|1993|6.9|Comedy,Fantasy
+tt0327597|m|Coraline|2009|7.8|Animation,Drama,Family
+tt0107688|m|The Nightmare Before Christmas|1993|7.9|Animation,Adventure,Family
+tt0121164|m|Corpse Bride|2005|7.4|Animation,Comedy,Drama
+tt0112642|m|Casper|1995|6.2|Comedy,Family,Fantasy
+tt0385880|m|Monster House|2006|6.7|Animation,Comedy,Family
+tt1623288|m|ParaNorman|2012|7.0|Animation,Adventure,Comedy
+tt1142977|m|Frankenweenie|2012|6.9|Animation,Comedy,Drama
+tt0837562|m|Hotel Transylvania|2012|7.1|Animation,Comedy,Family
+tt1051904|m|Goosebumps|2015|6.3|Animation,Adventure,Comedy
+tt0100944|m|The Witches|1990|6.8|Adventure,Comedy,Family
+tt0060550|m|It's the Great Pumpkin, Charlie Brown|1966|8.1|Animation,Comedy,Family
+tt2484120|m|Room on the Broom|2012|7.5|Animation,Short,Comedy
+tt0173886|m|Halloweentown|1998|6.5|Adventure,Comedy,Family
+tt1695843|m|Haunted Mansion|2023|6.0|Comedy,Drama,Family
+tt0338094|m|The Haunted Mansion|2003|5.3|Comedy,Family,Fantasy
+tt0267913|m|Scooby-Doo|2002|5.4|Adventure,Comedy,Family
+tt0312004|m|Wallace & Gromit: The Curse of the Were-Rabbit|2005|7.5|Animation,Adventure,Comedy
+tt2119543|m|The House with a Clock in Its Walls|2018|6.1|Comedy,Family,Fantasy
+tt0120791|m|Practical Magic|1998|6.4|Comedy,Fantasy,Romance
+tt0245429|m|Spirited Away|2001|8.6|Animation,Adventure,Family
+tt13443470|s|Wednesday|2022|8.0|Comedy,Crime,Fantasy
+tt3718778|s|Over the Garden Wall|2014|8.7|Animation,Short,Adventure
+## Sleep with the light on
+tt7784604|m|Hereditary|2018|7.3|Drama,Horror,Mystery
+tt1457767|m|The Conjuring|2013|7.5|Horror,Mystery,Thriller
+tt5052448|m|Get Out|2017|7.8|Horror,Mystery,Thriller
+tt1396484|m|It|2017|7.3|Horror
+tt6644200|m|A Quiet Place|2018|7.5|Drama,Horror,Sci-Fi
+tt15474916|m|Smile|2022|6.5|Horror,Mystery,Thriller
+tt29268110|m|Smile 2|2024|6.7|Horror,Mystery,Thriller
+tt15791034|m|Barbarian|2022|7.0|Horror,Mystery,Thriller
+tt10638522|m|Talk to Me|2022|7.1|Horror,Thriller
+tt5040012|m|Nosferatu|2024|7.1|Fantasy,Horror,Mystery
+tt23468450|m|Longlegs|2024|6.5|Crime,Horror,Mystery
+tt17526714|m|The Substance|2024|7.2|Drama,Horror,Sci-Fi
+tt26581740|m|Weapons|2025|7.4|Horror,Mystery
+tt31193180|m|Sinners|2025|7.5|Horror
+tt1922777|m|Sinister|2012|6.8|Horror,Mystery,Thriller
+tt1591095|m|Insidious|2010|6.8|Horror,Mystery,Thriller
+tt2321549|m|The Babadook|2014|6.8|Drama,Horror,Mystery
+tt3235888|m|It Follows|2014|6.8|Horror,Mystery,Thriller
+tt4263482|m|The Witch|2015|7.0|Drama,Fantasy,Horror
+tt0435625|m|The Descent|2005|7.2|Adventure,Horror,Thriller
+tt0289043|m|28 Days Later|2002|7.5|Drama,Horror,Sci-Fi
+tt10548174|m|28 Years Later|2025|6.6|Horror,Sci-Fi,Thriller
+tt10403420|m|Terrifier 2|2022|6.0|Horror
+tt7144666|m|The Black Phone|2021|6.9|Horror,Mystery,Thriller
+tt0298130|m|The Ring|2002|7.1|Horror,Mystery
+tt1179904|m|Paranormal Activity|2007|6.3|Horror,Mystery
+tt0387564|m|Saw|2004|7.6|Horror,Mystery,Thriller
+tt1038988|m|REC|2007|7.4|Horror,Mystery,Thriller
+tt5700672|m|Train to Busan|2016|7.6|Action,Horror,Thriller
+tt32246771|m|Bring Her Back|2025|7.1|Horror,Mystery
+tt12749596|m|Host|2020|6.5|Horror,Mystery
+tt8772262|m|Midsommar|2019|7.1|Drama,Horror,Mystery
+## Laugh and scream
+tt0365748|m|Shaun of the Dead|2004|7.8|Comedy,Horror
+tt3416742|m|What We Do in the Shadows|2014|7.6|Comedy,Horror,Thriller
+tt1156398|m|Zombieland|2009|7.5|Action,Comedy,Horror
+tt1259521|m|The Cabin in the Woods|2011|7.0|Horror,Mystery,Thriller
+tt1465522|m|Tucker and Dale vs Evil|2010|7.5|Comedy,Horror
+tt0175142|m|Scary Movie|2000|6.3|Comedy
+tt0072431|m|Young Frankenstein|1974|8.0|Comedy
+tt0073629|m|The Rocky Horror Picture Show|1975|7.4|Comedy,Horror,Musical
+tt7798634|m|Ready or Not|2019|6.9|Comedy,Horror,Mystery
+tt8760708|m|M3GAN|2022|6.3|Horror,Sci-Fi,Thriller
+tt9764362|m|The Menu|2022|7.1|Comedy,Horror,Thriller
+tt10919380|m|Freaky|2020|6.4|Comedy,Horror,Thriller
+tt5308322|m|Happy Death Day|2017|6.6|Comedy,Horror,Mystery
+tt7914416|m|One Cut of the Dead|2017|7.6|Comedy,Drama,Horror
+tt0104070|m|Death Becomes Her|1992|6.7|Comedy,Fantasy,Horror
+tt0106308|m|Army of Darkness|1992|7.4|Comedy,Horror
+tt0116365|m|The Frighteners|1996|7.1|Comedy,Drama,Fantasy
+tt8110652|m|Bodies Bodies Bodies|2022|6.1|Comedy,Horror,Mystery
+tt21188080|m|Lisa Frankenstein|2024|6.1|Comedy,Horror,Romance
+tt0464196|m|Severance|2006|6.4|Comedy,Horror
+tt0280609|m|Dog Soldiers|2002|6.8|Action,Horror,Thriller
+tt1478964|m|Attack the Block|2011|6.6|Action,Adventure,Comedy
+tt0093560|m|The Monster Squad|1987|6.9|Action,Comedy,Fantasy
+## Haunted box sets
+tt6763664|s|The Haunting of Hill House|2018|8.5|Drama,Horror,Mystery
+tt4574334|s|Stranger Things|2016|8.6|Drama,Fantasy,Horror
+tt13443470|s|Wednesday|2022|8.0|Comedy,Crime,Fantasy
+tt10574558|s|Midnight Mass|2021|7.7|Drama,Fantasy,Horror
+tt7908628|s|What We Do in the Shadows|2019|8.5|Comedy,Fantasy,Horror
+tt8594324|s|Ghosts|2019|8.4|Comedy,Fantasy
+tt2674806|s|Inside No. 9|2014|8.5|Comedy,Crime,Drama
+tt0118276|s|Buffy the Vampire Slayer|1997|8.3|Action,Adventure,Drama
+tt10970552|s|The Haunting of Bly Manor|2020|7.4|Drama,Horror,Mystery
+tt1844624|s|American Horror Story|2011|7.9|Drama,Horror,Sci-Fi
+tt2708480|s|The Terror|2018|7.8|Adventure,Drama,Horror
+tt7569592|s|Chilling Adventures of Sabrina|2018|7.4|Mystery,Sci-Fi & Fantasy,Drama
+tt15571732|s|Agatha All Along|2024|7.2|Action,Adventure,Comedy
+tt9813792|s|From|2022|7.7|Drama,Fantasy,Horror
+tt15567174|s|The Fall of the House of Usher|2023|7.9|Drama,Horror,Mystery
+tt0460681|s|Supernatural|2005|8.4|Drama,Fantasy,Horror
+tt0106179|s|The X-Files|1993|8.6|Adventure,Crime,Drama
+tt3960394|s|Interview with the Vampire|2022|7.6|Drama,Fantasy,Horror
+tt19244304|s|It: Welcome to Derry|2025|7.9|Fantasy,Horror
+tt11041332|s|Yellowjackets|2021|7.7|Drama,Horror,Mystery

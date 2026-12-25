@@ -232,6 +232,7 @@ private fun TvRail(tab: Int, onTab: (Int) -> Unit) {
 @Composable
 private fun TvHome(vm: StreamViewModel, nav: TvNav) {
     val h by vm.home.collectAsState()
+    val seasons by vm.seasonsNow.collectAsState()
     var focused by remember { mutableStateOf<Title?>(null) }
     // The big picture follows the highlighted title, after a short pause so flicking along a row doesn't load every backdrop.
     var shown by remember { mutableStateOf<Title?>(null) }
@@ -266,7 +267,8 @@ private fun TvHome(vm: StreamViewModel, nav: TvNav) {
                 }
                 if (h.loading && h.rows.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Palette.Tally) } }
                 h.error?.let { e -> item { Column(Modifier.padding(40.dp)) { Text(e, color = Palette.Muted); Spacer(Modifier.height(12.dp)); TvButton("Try again") { vm.loadHome() } } } }
-                itemsIndexed(h.rows, key = { _, r -> r.title }) { ri, row ->
+                fun rows(l: List<com.zapline.iptv.stream.Row>, from: Int) = itemsIndexed(l, key = { _, r -> r.title }) { i0, row ->
+                    val ri = from + i0
                     TvRowHeader(row.title)
                     LazyRow(contentPadding = PaddingValues(horizontal = 40.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         itemsIndexed(row.items, key = { _, t -> t.id }) { i, t ->
@@ -283,6 +285,15 @@ private fun TvHome(vm: StreamViewModel, nav: TvNav) {
                         }
                     }
                 }
+                rows(h.rows.take(1), 0)
+                // What's in season, by mood.
+                if (h.rows.isNotEmpty()) seasons.forEach { s -> itemsIndexed(s.groups, key = { _, g -> s.id + g.name }) { gi, g ->
+                    TvRowHeader(if (gi == 0) s.heading(vm.today()) else g.name)
+                    LazyRow(contentPadding = PaddingValues(horizontal = 40.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        itemsIndexed(if (gi == 0) s.today(vm.today()) else g.picks, key = { _, p -> p.key }) { _, p -> TvPoster(p.title, fr = null, onFocus = { focused = p.title }) { vm.openPick(p) } }
+                    }
+                } }
+                rows(h.rows.drop(1), 1)
             }
         }
     }
@@ -580,6 +591,7 @@ private fun TvSettings(vm: StreamViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { listOf("en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian").forEach { (v, l) -> TvChip(l, s.language == v) { s.language = v; tick++ } } }
         TvSection("Watching")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TvChip(if (s.seasonal) "Seasonal rows: on" else "Seasonal rows: off", s.seasonal) { s.seasonal = !s.seasonal; vm.loadSeasons(); tick++ }
             TvChip(if (s.autoSkip) "Skip intros automatically: on" else "Skip intros automatically: off", s.autoSkip) { s.autoSkip = !s.autoSkip; tick++ }
             TvChip(if (s.subtitles) "Subtitles: on" else "Subtitles: off", s.subtitles) { s.subtitles = !s.subtitles; tick++ }
             TvChip(if (s.allowUncached) "Sources that need downloading: allowed" else "Instant sources only", !s.allowUncached) { s.allowUncached = !s.allowUncached; tick++ }

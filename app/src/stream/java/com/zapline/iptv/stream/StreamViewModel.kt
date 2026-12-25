@@ -185,11 +185,47 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refreshUpNext() = viewModelScope.launch { home.value = home.value.copy(upNext = upNext(), rows = home.value.rows.let { rows ->
+    fun refreshUpNext() = viewModelScope.launch { loadSeasons(); home.value = home.value.copy(upNext = upNext(), rows = home.value.rows.let { rows ->
         val watch = library.watchlist()
         val rest = rows.filter { it.title != "Your watchlist" }
         (if (watch.isNotEmpty()) listOf(Row("Your watchlist", watch)) else emptyList()) + rest
     }) }
+
+    // ------------------------------------------------------------------------------------------ seasons
+
+    /** Every season's lists, and those going on now. */
+    val allSeasons = MutableStateFlow<List<Season>>(emptyList())
+    val seasonsNow = MutableStateFlow<List<Season>>(emptyList())
+    /** The one whose page is open. */
+    val season = MutableStateFlow<Season?>(null)
+    /** This year's new films for a season, by its id. */
+    val fresh = MutableStateFlow<Map<String, List<Title>>>(emptyMap())
+
+    // Tests choose the day.
+    fun today(): java.time.LocalDate = System.getProperty("zapline.today")?.let { java.time.LocalDate.parse(it) } ?: java.time.LocalDate.now()
+
+    fun loadSeasons() = viewModelScope.launch {
+        if (allSeasons.value.isEmpty()) allSeasons.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { Seasons.parse(StreamViewModel::class.java.getResourceAsStream("/seasons.txt")!!.use { it.readBytes().toString(Charsets.UTF_8) }) }.getOrDefault(emptyList()) }
+        seasonsNow.value = if (settings.seasonal) Seasons.current(allSeasons.value, today()) else emptyList()
+    }
+
+    // Down here, since it needs everything above to exist already.
+    init { loadSeasons() }
+
+    fun openSeason(s: Season) { season.value = s }
+    fun openPick(p: Pick) = open(p.title.type, p.title.id, p.season, p.episode)
+
+    /** Any one of them you haven't watched lately. */
+    fun surprise(s: Season) {
+        val lately = library.history().filter { it.finished && System.currentTimeMillis() - it.updated < 60 * 86_400_000L }.map { it.title.id }.toSet()
+        val l = s.picks.filter { !it.title.isSeries || it.season != null }; (l.filter { it.title.id !in lately && it.season != 0 }.ifEmpty { l }).randomOrNull()?.let { openPick(it) }
+    }
+
+    fun loadFresh(s: Season) { if (s.id !in fresh.value) viewModelScope.launch {
+        val l = Seasons.fresh(s, today().let { if (s.id == "christmas" && it.monthValue < 9) it.year - 1 else it.year }, { g, q -> cinemeta.catalog("movie", "top", g, search = q) }, { suggest.titles(it) }, { cinemeta.detail(it.type, it.id); true })
+        if (l.size >= 3) fresh.value = fresh.value + (s.id to l)
+    } }
 
     // ------------------------------------------------------------------------------------------ browsing by genre
 
@@ -298,7 +334,8 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         titleJob?.cancel()
         title.value = TitleState(type, id)
         titleJob = viewModelScope.launch {
-            val d = try { cinemeta.detail(type, id) } catch (e: Exception) { title.value = TitleState(type, id, error = e.message ?: "Couldn't load this title."); return@launch }
+            val d = try { cinemeta.detail(type, id) } catch (e: Exception) { if (title.value?.id == id) title.value = TitleState(type, id, error = e.message ?: "Couldn't load this title."); return@launch }
+            if (title.value?.id != id) return@launch   // closed while it was loading
             val ep = if (d.title.isSeries) {
                 d.episodes.firstOrNull { it.season == season && it.episode == episode } ?: suggestedEpisode(d)
             } else null

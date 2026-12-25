@@ -140,7 +140,8 @@ fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     val title by vm.title.collectAsState()
     val browse by vm.browse.collectAsState()
-    BackHandler(tab != Tab.HOME && title == null && browse == null) { tab = Tab.HOME }
+    val season by vm.season.collectAsState()
+    BackHandler(tab != Tab.HOME && title == null && browse == null && season == null) { tab = Tab.HOME }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         AnimatedContent(tab, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "tab") { t ->
@@ -155,14 +156,15 @@ fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
         AnimatedContent(browse != null, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "browse") { on ->
             if (on) browse?.let { BackHandler(title == null) { vm.browse.value = null }; BrowseScreen(vm, it) }
         }
+        AnimatedContent(season, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentKey = { it?.id }, label = "season") { s -> if (s != null) { BackHandler(title == null) { vm.season.value = null }; SeasonScreen(vm, nav, s) } }
         // The title page comes over everything; back closes it.
         AnimatedContent(title, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentKey = { it?.id }, label = "title") { st ->
             if (st != null) {
                 BackHandler { vm.title.value = null }
-                TitleScreen(vm, st, nav, onPerson = { name -> vm.title.value = null; vm.browse.value = null; tab = Tab.SEARCH; vm.search(name, submit = true) })
+                TitleScreen(vm, st, nav, onPerson = { name -> vm.title.value = null; vm.browse.value = null; vm.season.value = null; tab = Tab.SEARCH; vm.search(name, submit = true) })
             }
         }
-        OnTvBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (title == null && browse == null) 82.dp else 14.dp))
+        OnTvBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (title == null && browse == null && season == null) 82.dp else 14.dp))
     }
 }
 
@@ -213,9 +215,12 @@ private fun HomeScreen(vm: StreamViewModel, nav: StreamNav) {
     val listState = rememberLazyListState()
     fun ok(t: Title) = kind == "all" || t.type == kind
     val rows = remember(h.rows, kind) { h.rows.map { r -> r.copy(items = r.items.filter(::ok)) }.filter { it.items.size >= 3 || it.title == "Your watchlist" && it.items.isNotEmpty() } }
-    val featured = remember(rows) {
+    val seasons by vm.seasonsNow.collectAsState()
+    // In season, the first two big cards are for it.
+    val festive = remember(seasons, kind) { seasons.map { s -> s to s.today(vm.today(), 100).filter { ok(it.title) } }.filter { it.second.size >= 3 } }
+    val featured = remember(rows, festive) {
         val a = rows.firstOrNull { it.title == FOR_YOU }?.items.orEmpty(); val b = rows.filter { it.title.startsWith("Popular") || it.title.startsWith("New") }.flatMap { it.items.take(3) }
-        (a.take(3) + b).distinctBy { it.id }.filter { it.background != null }.take(6)
+        (if (rows.isEmpty()) emptyList() else festive.firstOrNull()?.second.orEmpty().take(2).map { it.title } + a.take(3) + b).distinctBy { it.id }.filter { it.background != null }.take(6)
     }
     val pager = rememberPagerState { featured.size }
     val mood = ArtColor.from(featured.getOrNull(pager.currentPage)?.poster)
@@ -259,6 +264,7 @@ private fun HomeScreen(vm: StreamViewModel, nav: StreamNav) {
                     items(up, key = { it.title.id }) { u -> UpNextCard(u, onInfo = { vm.open(u.title.type, u.title.id, u.season, u.episode) }, onRemove = { vm.removeFromContinue(u.title.id) }) { vm.playUpNext(u) { q -> nav.play(q, 0) } } }
                 }
             }
+            festive.forEach { (s, l) -> item(key = "season:${s.id}") { SeasonSection(vm, s, l) } }
             if (h.loading && rows.isEmpty()) items(3) { RowSkeleton() }
             h.error?.let { e -> item { Notice(e, "Try again") { vm.loadHome() } } }
             rows.forEach { row ->
@@ -473,6 +479,8 @@ private fun Discover(vm: StreamViewModel) {
     var tick by remember { mutableIntStateOf(0) }
     val recent = remember(tick) { vm.settings.recentSearches }
     val home by vm.home.collectAsState()
+    val every by vm.allSeasons.collectAsState(); val now by vm.seasonsNow.collectAsState()
+    val seasons = remember(every, now) { now + every.filter { it !in now } }
     val art = remember(home.rows) { val all = home.rows.flatMap { it.items }.distinctBy { it.id }; Cinemeta.genres.associateWith { g -> all.firstOrNull { it.genres.firstOrNull() == g } ?: all.firstOrNull { g in it.genres } } }
     LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = BarSpace), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (recent.isNotEmpty()) item(span = { GridItemSpan(2) }) {
@@ -483,6 +491,10 @@ private fun Discover(vm: StreamViewModel) {
                 }
                 FlowRow(Modifier.padding(top = 4.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { recent.take(8).forEach { r -> Chip(r, false) { vm.search(r, submit = true) } } }
             }
+        }
+        if (seasons.isNotEmpty()) {
+            item(span = { GridItemSpan(2) }) { Text("Seasons", Modifier.padding(start = 4.dp, top = 4.dp), style = MaterialTheme.typography.titleMedium) }
+            items(seasons.size) { i -> SeasonTile(seasons[i]) { vm.openSeason(seasons[i]) } }
         }
         item(span = { GridItemSpan(2) }) { Text("Browse", Modifier.padding(start = 4.dp, top = 4.dp), style = MaterialTheme.typography.titleMedium) }
         itemsIndexedGrid(Cinemeta.genres) { i, g ->

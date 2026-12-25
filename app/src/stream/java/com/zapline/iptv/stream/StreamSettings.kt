@@ -35,6 +35,8 @@ class StreamSettings(ctx: Context) {
         p.edit().putString("tracks:$id", listOf(t.audioLang.orEmpty(), t.audioLabel.orEmpty().replace("|", " "), t.subtitles?.toString().orEmpty(), t.subLang.orEmpty()).joinToString("|")).apply()
     var allowUncached: Boolean get() = p.getBoolean("allowUncached", true); set(v) = p.edit().putBoolean("allowUncached", v).apply()
     var minSeeders: Int get() = p.getInt("minSeeders", 3); set(v) = p.edit().putInt("minSeeders", v).apply()
+    /** Christmas, Halloween and the others on the home screen while they last. */
+    var seasonal: Boolean get() = p.getBoolean("seasonal", true); set(v) = p.edit().putBoolean("seasonal", v).apply()
     var autoSkip: Boolean get() = p.getBoolean("autoSkip", false); set(v) = p.edit().putBoolean("autoSkip", v).apply()
     var prepareAhead: Boolean get() = p.getBoolean("prepareAhead", true); set(v) = p.edit().putBoolean("prepareAhead", v).apply()
     var subtitles: Boolean get() = p.getBoolean("subtitles", true); set(v) = p.edit().putBoolean("subtitles", v).apply()
