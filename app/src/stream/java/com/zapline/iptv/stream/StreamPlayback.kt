@@ -110,7 +110,7 @@ class StreamPlayback(
     }
 
     private suspend fun findSubtitles(t: Target, release: String): List<PlaybackHooks.Subtitle> {
-        if (!settings.subtitles) return emptyList()
+        if (!settings.subtitles || Shelf.isLoose(t.title.id)) return emptyList()
         val l = withTimeoutOrNull(12_000) { runCatching { subtitles.find(t.title.type, t.title.id, t.season, t.ep, settings.subtitleLangs, release) }.getOrNull() }.orEmpty()
         val r = Release.parse(release)
         return l.map { PlaybackHooks.Subtitle(it.url, it.lang, it.label, if (Subtitles.match(r, release, it.release) >= 6) "Made for this version" else "") }
@@ -132,7 +132,7 @@ class StreamPlayback(
     private val skipsLoaded = ConcurrentHashMap.newKeySet<String>()
 
     private suspend fun loadSkips(t: Target) {
-        if (!skipsLoaded.add(t.key)) return
+        if (Shelf.isLoose(t.title.id) || !skipsLoaded.add(t.key)) return
         val s = runCatching { skips.get(t.title.id, t.season, t.ep, t.detail.tmdbId, if (t.title.isSeries) t.detail.tvdbId else null) }.getOrNull() 
         if (s == null) { skipsLoaded.remove(t.key); return }
         val had = segments[t.key]

@@ -129,7 +129,7 @@ class StreamUiTest {
         shot("01-setup", 300)
         // One step: an addon link. No TorBox key is asked for unless the addon needs it.
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(server.url("/addon/manifest.json").toString())
-        compose.onNodeWithText("My addon needs a TorBox key").performClick()
+        compose.onNodeWithText("Add my TorBox key").performClick()
         compose.waitForIdle()
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("k".repeat(32))
         compose.onNodeWithText("Save").performClick()

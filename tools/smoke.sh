@@ -19,7 +19,7 @@ NOW=$(date +%s)000; T1='{"id":"tt0141842","type":"series","name":"The Sopranos",
 T2='{"id":"tt0099785","type":"movie","name":"Home Alone","year":"1990","genres":["Comedy","Family"],"poster":"https://images.metahub.space/poster/small/tt0099785/img","background":"https://images.metahub.space/background/medium/tt0099785/img"}'
 H="[{\"t\":$T1,\"s\":1,\"e\":1,\"en\":\"Pilot\",\"p\":3300000,\"d\":3400000,\"u\":$NOW},{\"t\":$T2,\"s\":-1,\"e\":-1,\"en\":\"\",\"p\":900000,\"d\":6000000,\"u\":$NOW}]"
 esc() { python3 -c 'import sys,html;print(html.escape(sys.argv[1]))' "$1"; }
-{ echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map>"; echo "<string name=\"addons\">https://example.com/manifest.json</string>"; echo "<string name=\"stream.history\">$(esc "$H")</string>"; echo "<string name=\"stream.watchlist\">$(esc "[$T2,$T1]")</string></map>"; } > "$OUT/stream.xml"
+{ echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map>"; echo "<string name=\"addons\">https://example.com/manifest.json</string>"; echo "<string name=\"torboxKey\">not-a-real-key</string>"; echo "<string name=\"stream.history\">$(esc "$H")</string>"; echo "<string name=\"stream.watchlist\">$(esc "[$T2,$T1]")</string></map>"; } > "$OUT/stream.xml"
 adb push "$OUT/stream.xml" /data/local/tmp/s.xml >/dev/null; adb shell "mkdir -p /data/data/$PKG/shared_prefs; cp /data/local/tmp/s.xml /data/data/$PKG/shared_prefs/stream.xml; chown -R $U:$U /data/data/$PKG/shared_prefs; restorecon -R /data/data/$PKG"
 start; look 2-home 20
 W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=$((${W%x*}/2)); Y=${W#*x}

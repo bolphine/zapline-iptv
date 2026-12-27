@@ -440,7 +440,7 @@ private fun TvSources(vm: StreamViewModel, st: TitleState, nav: TvNav, onClose: 
                                 Text(s.label().ifEmpty { "Unknown quality" }, Modifier.weight(1f).padding(start = 4.dp), color = if (f) Color.Black else Color.White, style = MaterialTheme.typography.titleSmall)
                                 if (i == 0 && filter == "All") Text("Best pick", color = if (f) Color.Black else Palette.Tally, style = MaterialTheme.typography.labelSmall)
                             }
-                            Text(listOfNotNull(s.availability(), s.release.codec, s.origin).joinToString(" · "), color = if (f) Color.DarkGray else Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                            Text(listOfNotNull(s.availability(), s.release.codec, s.origin.takeIf { s.own?.linked != false }).joinToString(" · "), color = if (f) Color.DarkGray else Palette.Muted, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

@@ -181,7 +181,7 @@ class Recommender(private val catalog: suspend (type: String, list: String, genr
 
     /** "Because you watched X" rows for recent things you finished or got well into. */
     suspend fun becauseYouWatched(rows: Int = 2): List<Pair<Title, List<Title>>> = coroutineScope {
-        val seeds = history().filter { it.finished || it.fraction > 0.5 }.distinctBy { it.title.id }.take(rows).map { it.title }
+        val seeds = history().filter { !Shelf.isLoose(it.title.id) && (it.finished || it.fraction > 0.5) }.distinctBy { it.title.id }.take(rows).map { it.title }
         seeds.map { s -> async { s to moreLike(s, 20) } }.awaitAll().filter { it.second.isNotEmpty() }
     }
 }

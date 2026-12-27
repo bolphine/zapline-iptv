@@ -30,6 +30,8 @@ data class Source(
     val headers: Map<String, String> = emptyMap(),
     /** Languages the addon says are spoken in it. */
     val spoken: Set<String> = emptySet(),
+    /** It's in the user's own TorBox account. */
+    val own: Own? = null,
 ) {
     enum class Kind { TORRENT, USENET, DIRECT }
 
@@ -38,7 +40,7 @@ data class Source(
     /** Whether [lang] is spoken in it; null when nothing says so either way (then it's usually English). */
     fun speaks(lang: String): Boolean? = when { lang in languages -> true; languages.isEmpty() || release.multiAudio || MULTI in spoken -> null; else -> false }
 
-    val key: String get() = hash?.lowercase() ?: nzb ?: url ?: title
+    val key: String get() = own?.let { "own:${it.type}:${it.id}:${it.file}" } ?: hash?.lowercase() ?: nzb ?: url ?: title
 
     /** Starts straight away: cached on TorBox, already in the account, or a ready link the addon didn't mark as needing a download. */
     val instant: Boolean get() = owned || cached == true || (kind == Kind.DIRECT && cached != false)
@@ -50,11 +52,17 @@ data class Source(
         release.audio.label.ifEmpty { null }?.let { a -> release.channels?.let { "$a $it" } ?: a },
         release.source.label.ifEmpty { null },
         languages.filter { it != MULTI }.takeIf { it.isNotEmpty() && it != listOf("en") }?.sortedBy { if (it == "en") 0 else 1 }?.let { l -> l.take(3).joinToString(" + ") { com.zapline.iptv.media.Languages3.name(it) ?: it } + if (l.size > 3) " + ${l.size - 3}" else "" } ?: if (languages.isEmpty() || languages == setOf(MULTI)) "Several languages".takeIf { release.multiAudio || MULTI in spoken } else null,
-        sizeLabel(sizeBytes),
+        sizeLabel(sizeBytes)?.let { if (isSetSize) "$it for the whole set" else it },
     ).joinToString(" · ")
+
+    /** An addon that doesn't know the episode's size gives the whole box set's: no episode is over 130 GB. */
+    val isSetSize: Boolean get() = own == null && release.season != null && (release.pack && release.episode == null || sizeBytes > 130L shl 30)
+    /** Size of the film or episode itself; 0 when unknown. */
+    val fileBytes: Long get() = if (isSetSize) 0 else sizeBytes
 
     /** "Instant", "312 seeds", "Usenet" */
     fun availability(): String = when {
+        own != null && !owned -> "Downloading on TorBox" + if (own.progress > 0) " · ${own.progress}%" else ""
         owned -> "In your TorBox"
         instant -> "Instant"
         kind == Kind.USENET -> "Usenet · needs downloading"
@@ -99,12 +107,13 @@ object Picker {
     /** Why a source can't be used at all (wrong episode, cam copy…), or null. */
     fun reject(s: Source, r: PickRules, season: Int?, episode: Int?): String? {
         val rel = s.release
+        if (s.own?.linked == true) return null            // the user's own choice
         if (!r.canFetch && s.kind != Source.Kind.DIRECT) return NEEDS_KEY
         if (rel.junk) return "${rel.source.label} copy"
         if (rel.threeD) return "3D"
         if (r.blockWords.any { w -> w.isNotBlank() && s.title.contains(w, ignoreCase = true) }) return "Blocked word"
-        if (season != null) {
-            if (rel.season != null && rel.season != season && !(rel.pack && rangeCovers(s.title, season))) return "Different season"
+        if (season != null && s.own == null) {
+            if (rel.season != null && rel.season != season && (rel.episode != null || SeasonRange.holds(s.title, season) != true)) return "Different season"
             if (episode != null && rel.episode != null && rel.episode != episode && !episodeRangeCovers(s.title, episode)) return "Different episode"
         }
         if (!r.allowUncached && !s.instant) return "Not instant"
@@ -115,7 +124,7 @@ object Picker {
     /** Higher is better. [runtimeMin] lets us estimate the bitrate from the file size. */
     fun score(s: Source, r: PickRules, runtimeMin: Int?, episodeWanted: Boolean): Double {
         val rel = s.release
-        var sc = 0.0
+        var sc = if (s.own?.linked == true && s.instant) 5000.0 else 0.0
         // Instant beats everything: waiting for a download is the worst experience.
         sc += when {
             s.instant -> 1000.0
@@ -137,8 +146,8 @@ object Picker {
         // may be right, instant or not. "MULTI" usually includes English.
         when (s.speaks(r.language)) { false -> sc -= 900.0; true -> sc += 1.0; null -> {} }
         // Too heavy for the connection: a 90 GB remux stutters on most phones' wifi.
-        if (r.maxMbps > 0 && runtimeMin != null && runtimeMin > 0 && s.sizeBytes > 0 && !(episodeWanted && rel.pack)) {
-            val mbps = s.sizeBytes * 8.0 / (runtimeMin * 60.0) / 1_000_000
+        if (r.maxMbps > 0 && runtimeMin != null && runtimeMin > 0 && s.fileBytes > 0) {
+            val mbps = s.fileBytes * 8.0 / (runtimeMin * 60.0) / 1_000_000
             if (mbps > r.maxMbps) sc -= 25.0 + (mbps - r.maxMbps)
         }
         // A season pack for one episode: works, but slower to find the file. Small nudge only.
@@ -159,7 +168,7 @@ object Picker {
 
     /** Rough bitrate of a film or episode in Mb/s, from its size; null when unknown. */
     fun mbps(s: Source, runtimeMin: Int?): Double? =
-        if (runtimeMin == null || runtimeMin <= 0 || s.sizeBytes <= 0 || s.release.pack) null else s.sizeBytes * 8.0 / (runtimeMin * 60.0) / 1_000_000
+        if (runtimeMin == null || runtimeMin <= 0 || s.fileBytes <= 0) null else s.fileBytes * 8.0 / (runtimeMin * 60.0) / 1_000_000
 
     /**
      * What to switch to when [playing] keeps stopping to load: the best version that's clearly lighter (by size when
@@ -167,7 +176,7 @@ object Picker {
      */
     fun lighter(playing: Source, usable: List<Source>, language: String = "en"): Source? = usable.filter { c ->
         c.key != playing.key && c.instant && (c.speaks(language) != false || playing.speaks(language) == false) && when {
-            c.sizeBytes > 0 && playing.sizeBytes > 0 && c.release.pack == playing.release.pack -> c.sizeBytes < playing.sizeBytes * 0.6
+            c.fileBytes > 0 && playing.fileBytes > 0 -> c.fileBytes < playing.fileBytes * 0.6
             else -> c.release.height in 1 until playing.release.height
         }
     }.maxWithOrNull(compareBy<Source>({ if (it.release.height == playing.release.height) 1 else 0 }, { it.release.height }, { it.sizeBytes }))
@@ -183,7 +192,7 @@ object Picker {
     fun tvNote(s: Source): String? = when (tvTrouble(s)) { 0 -> null; 1 -> "The sound may not play on some TVs"; else -> if (s.release.dolbyVision && !Regex("(?i)hdr").containsMatchIn(s.title)) "Dolby Vision only: the colours may be wrong" else "The sound may not play on a TV" }
 
     /** The version to send to a TV: the best one whose picture and sound its player is sure to know. [usable] is best first. */
-    fun forTv(usable: List<Source>, language: String = "en"): Source? = spoken(usable, language).let { l -> l.filter { it.instant }.ifEmpty { l } }.minByOrNull { tvTrouble(it) }
+    fun forTv(usable: List<Source>, language: String = "en"): Source? = spoken(usable, language).let { l -> l.filter { it.instant }.ifEmpty { l } }.let { l -> l.firstOrNull { it.own?.linked == true && tvTrouble(it) < 2 } ?: l.minByOrNull { tvTrouble(it) } }
     /** Those that may be in [language]; all of them when none is. */
     private fun spoken(l: List<Source>, language: String) = l.filter { it.speaks(language) != false }.ifEmpty { l }
 
@@ -198,42 +207,8 @@ object Picker {
     fun usable(sources: List<Source>, r: PickRules, season: Int? = null, episode: Int? = null, runtimeMin: Int? = null): List<Source> =
         rank(sources, r, season, episode, runtimeMin).filter { it.reason == null }.map { it.source }
 
-    private fun rangeCovers(title: String, season: Int): Boolean {
-        val m = Regex("(?i)\\bs(\\d{1,2}) ?- ?s?(\\d{1,2})\\b").find(title) ?: Regex("(?i)seasons? ?(\\d{1,2}) ?(?:-|to|&) ?(\\d{1,2})").find(title)
-        if (m != null) { val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt(); return season in a..b }
-        return Regex("(?i)\\bcomplete\\b").containsMatchIn(title)
-    }
-
     private fun episodeRangeCovers(title: String, ep: Int): Boolean {
         val m = Regex("(?i)(?:\\d|\\b)e(\\d{1,3}) ?- ?e?(\\d{1,3})\\b").find(title) ?: return false
         return ep in m.groupValues[1].toInt()..m.groupValues[2].toInt()
-    }
-}
-
-/** Picks the file to play inside a torrent or Usenet download. */
-object FilePicker {
-    data class File(val id: Int, val name: String, val size: Long)
-
-    private val videoExt = Regex("(?i)\\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|wmv|mpg|mpeg)$")
-
-    fun isVideo(name: String) = videoExt.containsMatchIn(name) && !Regex("(?i)\\b(sample|trailer|featurette|extras?)\\b").containsMatchIn(name.substringAfterLast('/'))
-
-    fun choose(files: List<File>, season: Int?, episode: Int?, fileIdx: Int? = null): File? {
-        val videos = files.filter { isVideo(it.name) }.ifEmpty { files.filter { videoExt.containsMatchIn(it.name) } }
-        if (videos.isEmpty()) return null
-        if (episode != null) {
-            val matches = videos.filter { f ->
-                val base = f.name.substringAfterLast('/')
-                val r = Release.parse(base)
-                (r.episode == episode && (season == null || r.season == null || r.season == season)) ||
-                    (r.episode == null && Regex("(?i)(?:\\be|ep|episode ?|\\b)0*$episode\\b").containsMatchIn(base.replace(Regex("(?i)(19|20)\\d\\d|\\d{3,4}p"), "")) &&
-                        (season == null || f.name.contains(Regex("(?i)(s|season ?)0*$season\\b")) || r.season == null))
-            }
-            matches.maxByOrNull { it.size }?.let { return it }
-            fileIdx?.let { i -> files.firstOrNull { it.id == i }?.let { return it } }
-            return if (videos.size == 1) videos.first() else null
-        }
-        fileIdx?.let { i -> files.firstOrNull { it.id == i && isVideo(it.name) }?.let { return it } }
-        return videos.maxByOrNull { it.size }
     }
 }

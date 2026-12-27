@@ -109,7 +109,9 @@ internal fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, o
     val d = st.detail ?: return
     var filter by remember { mutableStateOf("All") }
     var showHidden by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<OwnPage?>(null) }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Palette.Night) {
+        page?.let { p -> OwnPages(vm, st, p) { page = it }; return@ModalBottomSheet }
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Sources" + (st.episode?.let { " · ${it.code}" } ?: ""), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -118,6 +120,7 @@ internal fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, o
             FlowRow(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("All", "Instant", "4K", "1080p").forEach { f -> Chip(f, filter == f) { filter = f } }
             }
+            OwnLinked(vm, st) { page = it }
             val list = st.sources
             when {
                 st.sourcesLoading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Palette.Tally) }
@@ -132,7 +135,7 @@ internal fun SourcesSheet(vm: StreamViewModel, st: TitleState, nav: StreamNav, o
                         }
                     }
                     val hidden = list.ranked.filter { it.reason != null }
-                    LazyColumn(Modifier.fillMaxWidth().height(520.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         itemsIndexed(ok, key = { _, s -> s.key }) { i, s ->
                             SourceRow(s, i == 0 && filter == "All") {
                                 onClose()
@@ -181,7 +184,7 @@ private fun SourceRow(s: Source, best: Boolean, onClick: () -> Unit) {
             Text(s.label().ifEmpty { "Unknown quality" }, Modifier.weight(1f).padding(start = if (instant) 4.dp else 0.dp), style = MaterialTheme.typography.titleSmall)
             if (best) Text("Best pick", style = MaterialTheme.typography.labelSmall, color = Palette.Tally)
         }
-        Text(listOfNotNull(s.availability(), s.release.codec, s.origin).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (instant) Palette.TallyText else Palette.Muted)
+        Text(listOfNotNull(s.availability(), s.release.codec, s.origin.takeIf { s.own?.linked != false }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (instant) Palette.TallyText else Palette.Muted)
         Text(s.title, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = Palette.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -61,10 +61,12 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     private var addonCache: Pair<List<String>, List<StremioAddon>>? = null
     // Tests point these at a local fake TorBox.
     val torbox = TorBox({ settings.torboxKey }, api = System.getProperty("zapline.torbox.api") ?: "https://api.torbox.app/v1/api")
-    val engine = StreamEngine(torbox, ::addons, { settings.rules(device) }, library, hasKey = { settings.torboxKey.isNotBlank() })
+    /** The user's own TorBox downloads, and which title each belongs to. */
+    val shelf = Shelf(torbox, settings.store) { settings.torboxKey.isNotBlank() }
+    val engine = StreamEngine(torbox, ::addons, { settings.rules(device) }, library, hasKey = { settings.torboxKey.isNotBlank() }, shelf = shelf)
     /** An addon link opened from the browser ("Install" on its page), waiting to be saved. */
     val incomingAddon = MutableStateFlow<String?>(null)
-    val hasSources = MutableStateFlow(settings.addons.isNotEmpty())
+    val hasSources = MutableStateFlow(settings.addons.isNotEmpty() || settings.torboxKey.isNotBlank())
     val downloads = Downloads(app, settings)
     val recommender = Recommender(cinemeta, library)
     val playback = StreamPlayback(engine, library, settings, downloads = downloads).also { it.install() }
@@ -102,7 +104,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveKey(k: String) {
         settings.torboxKey = k; hasKey.value = k.isNotBlank()
-        engine.forgetAll()
+        engine.forgetAll(); shelf.forget(); own.value = ShelfState()
         if (k.isBlank()) { account.value = null; accountError.value = null } else checkAccount()
         // Sources already listed may have become playable (or not).
         title.value?.let { if (it.detail != null) loadSources(refresh = true) }
@@ -128,7 +130,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         settings.addons = good
         addonCache = null
         engine.forgetAll()
-        hasSources.value = good.isNotEmpty()
+        hasSources.value = good.isNotEmpty() || hasKey.value
         title.value?.let { if (it.sourcesError != null) loadSources(refresh = true) }
         return problems.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
@@ -266,7 +268,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Continue watching, straight into the player. */
     fun playUpNext(u: UpNext, play: (List<com.zapline.iptv.player.PlayEntry>) -> Unit) = viewModelScope.launch {
-        val d = runCatching { cinemeta.detail(u.title.type, u.title.id) }.getOrNull()
+        val d = runCatching { detail(u.title.type, u.title.id) }.getOrNull()
         if (d == null) { open(u.title.type, u.title.id, u.season, u.episode); return@launch }
         val ep = if (u.season != null) d.episodes.firstOrNull { it.season == u.season && it.episode == u.episode } else null
         if (u.season != null && ep == null) { open(u.title.type, u.title.id, u.season, u.episode); return@launch }
@@ -334,13 +336,14 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         titleJob?.cancel()
         title.value = TitleState(type, id)
         titleJob = viewModelScope.launch {
-            val d = try { cinemeta.detail(type, id) } catch (e: Exception) { if (title.value?.id == id) title.value = TitleState(type, id, error = e.message ?: "Couldn't load this title."); return@launch }
+            val d = try { detail(type, id) } catch (e: Exception) { if (title.value?.id == id) title.value = TitleState(type, id, error = e.message ?: "Couldn't load this title."); return@launch }
             if (title.value?.id != id) return@launch   // closed while it was loading
             val ep = if (d.title.isSeries) {
                 d.episodes.firstOrNull { it.season == season && it.episode == episode } ?: suggestedEpisode(d)
             } else null
             title.value = TitleState(type, id, d, season = ep?.season ?: d.seasons.firstOrNull(), episode = ep)
             launch {
+                if (Shelf.isLoose(id)) return@launch
                 val more = runCatching { recommender.moreLike(d.title, 20) }.getOrDefault(emptyList())
                 if (title.value?.id == id) title.value = title.value?.copy(moreLike = more)
             }
@@ -372,7 +375,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSources(refresh: Boolean = false) {
         val st = title.value ?: return
         val d = st.detail ?: return
-        if (settings.addons.isEmpty()) { title.value = st.copy(sourcesError = NoSourcesConfigured().message); return }
+        if (settings.addons.isEmpty() && !hasKey.value) { title.value = st.copy(sourcesError = NoSourcesConfigured().message); return }
         val target = Target(d, st.episode)
         title.value = st.copy(sourcesLoading = true, sourcesError = null, ready = false)
         viewModelScope.launch {
@@ -410,6 +413,60 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleWatchlist(t: Title): Boolean = library.toggleWatchlist(t).also { refreshUpNext() }
+
+    // ------------------------------------------------------------------------------------------ your own TorBox
+
+    data class ShelfState(val items: List<TorBox.Item>? = null, val loading: Boolean = false, val error: String? = null)
+    val own = MutableStateFlow(ShelfState())
+    /** A download that couldn't be matched to a film or show: the user says what it is, or just plays it. */
+    val unknown = MutableStateFlow<TorBox.Item?>(null)
+    /** The one being looked up after a tap. */
+    val opening = MutableStateFlow<TorBox.Item?>(null)
+    private val looseTitles = java.util.concurrent.ConcurrentHashMap<String, Title>()
+
+    fun loadShelf(refresh: Boolean = true) = viewModelScope.launch {
+        if (!hasKey.value) return@launch
+        own.value = own.value.copy(loading = true, error = null)
+        own.value = try { ShelfState(shelf.items(refresh)) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; own.value.copy(loading = false, error = e.message ?: "Couldn't reach TorBox.") }
+    }
+
+    /** Uses [i] for the open title. False when its file for this episode has to be picked by hand. */
+    fun linkOwn(i: TorBox.Item): Boolean {
+        val st = title.value ?: return true; val d = st.detail ?: return true
+        shelf.link(d.title.id, i); ownChanged()
+        val t = Target(d, st.episode)
+        return !i.ready || shelf.links(d.title.id).firstOrNull { it.isFor(i) }?.let { shelf.fileFor(i, it, t) } != null
+    }
+    fun pinOwn(i: TorBox.Item, file: Int) { val st = title.value ?: return; shelf.pin(st.id, i, st.episode?.season, st.episode?.episode, file); ownChanged() }
+    fun unlinkOwn(l: Shelf.Link) { val st = title.value ?: return; shelf.unlink(st.id, l); ownChanged() }
+    /** Adds a magnet link for the open title; returns what went wrong, or null. */
+    suspend fun addMagnet(text: String): String? {
+        val st = title.value ?: return null
+        return try { shelf.add(st.id, text); ownChanged(); loadShelf(); null } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; e.message ?: "TorBox didn't answer." }
+    }
+    fun ownChanged() { engine.forgetAll(); loadSources() }
+
+    /** Opens the film or show a download is, set to play from it. */
+    fun openOwn(i: TorBox.Item) {
+        opening.value = i
+        viewModelScope.launch {
+            val names = listOf(i.name) + FilePicker.videos(i.files).take(1).map { it.name.substringAfterLast('/') }
+            val series = Shelf.looksLikeSeries(i)
+            val t = names.firstNotNullOfOrNull { n -> runCatching { suggest.titles(Shelf.nameOf(n)) }.getOrDefault(emptyList()).filter { Shelf.matches(n, it) }.let { l -> l.firstOrNull { it.isSeries == series } } }
+            if (opening.value != i) return@launch
+            opening.value = null
+            if (t == null) unknown.value = i else assign(i, t)
+        }
+    }
+    fun assign(i: TorBox.Item, t: Title) { unknown.value = null; shelf.link(t.id, i); engine.forgetAll(); open(t) }
+    suspend fun titlesFor(q: String): List<Title> = if (q.isBlank()) emptyList() else runCatching { suggest.titles(q.trim()) }.getOrDefault(emptyList())
+
+    /** Plays files of a download as they are, from [start] on. */
+    fun queueLoose(i: TorBox.Item, start: FilePicker.File): List<com.zapline.iptv.player.PlayEntry> = FilePicker.videos(i.files).sortedWith(FilePicker.natural).dropWhile { it != start }.take(40)
+        .map { f -> Shelf.looseTitle(i, f).let { looseTitles[it.id] = it; playback.entry(Target(looseDetail(it), null)) } }
+    private fun looseDetail(t: Title) = TitleDetail(t, null, emptyList(), emptyList(), emptyList(), null, null, null)
+    private suspend fun detail(type: String, id: String): TitleDetail = if (!Shelf.isLoose(id)) cinemeta.detail(type, id)
+        else looseDetail(looseTitles[id] ?: library.history().firstOrNull { it.title.id == id }?.title ?: throw IllegalStateException("This isn't in your TorBox any more."))
 
     // ------------------------------------------------------------------------------------------ building the player queue
 

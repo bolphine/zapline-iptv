@@ -130,7 +130,7 @@ import com.zapline.iptv.ui.PrimaryButton
 private enum class Tab(val label: String, val icon: ImageVector) { HOME("Home", Icons.Default.Home), SEARCH("Search", Icons.Default.Search), LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings) }
 
 /** Room for the floating bar at the bottom of every list. */
-private val BarSpace = 116.dp
+internal val BarSpace = 116.dp
 
 @Composable
 fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
@@ -547,10 +547,11 @@ private fun LibraryScreen(vm: StreamViewModel, nav: StreamNav) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Text("Library", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.headlineMedium)
         LazyRow(Modifier.padding(vertical = 14.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(listOf("Watchlist", "Coming up", "Downloads", "History")) { i, l -> Chip(l, which == i) { which = i } }
+            itemsIndexed(listOf("Watchlist", "TorBox", "Coming up", "Downloads", "History")) { i, l -> Chip(l, which == i) { which = i } }
         }
-        if (which == 1) { ComingUp(vm); return@Column }
-        if (which == 2) { DownloadsList(vm, nav); return@Column }
+        if (which == 1) { OwnLibrary(vm, nav); return@Column }
+        if (which == 2) { ComingUp(vm); return@Column }
+        if (which == 3) { DownloadsList(vm, nav); return@Column }
         @Suppress("UNUSED_EXPRESSION") h
         val items = if (which == 0) vm.library.watchlist() else vm.library.history().map { it.title }.distinctBy { it.id }
         if (items.isEmpty()) Notice(if (which == 0) "Nothing saved yet. Tap My list on anything that looks good." else "Nothing watched yet", null)
@@ -666,21 +667,21 @@ internal fun SourcesEditor(vm: StreamViewModel, button: String = "Check and save
     }
     problem?.let { Text(it, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Alert) }
     Hint("MediaFusion, Torrentio, Comet, AIOStreams or any other Stremio addon, set up with your debrid service on its own page. Pressing Install there opens it here. Several links can go one per line.")
-    if (!showKey) Text("My addon needs a TorBox key", Modifier.padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).clickable { showKey = true }.padding(vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = Palette.TallyText)
+    if (!showKey) Text("Add my TorBox key", Modifier.padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).clickable { showKey = true }.padding(vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = Palette.TallyText)
     else TorBoxKey(vm)
 }
 
 @Composable
-private fun TorBoxKey(vm: StreamViewModel) {
+internal fun TorBoxKey(vm: StreamViewModel) {
     var key by remember { mutableStateOf(vm.settings.torboxKey) }
     val acc by vm.account.collectAsState()
     val err by vm.accountError.collectAsState()
-    Label("TorBox key (optional)")
+    Label("TorBox API key (optional)")
     Row(verticalAlignment = Alignment.CenterVertically) {
         Field(key, { key = it }, "From torbox.app → Settings", Modifier.weight(1f), secret = true)
         Text("Save", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(16.dp)).background(Palette.Dusk).clickable { vm.saveKey(key) }.padding(horizontal = 16.dp, vertical = 13.dp), style = MaterialTheme.typography.labelLarge)
     }
     acc?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TallyText) }
     err?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Alert) }
-    Hint("Only needed when an addon sends plain torrents instead of ready links. Zapline then checks which ones TorBox already has and opens them itself.")
+    Hint("With it, Zapline plays what you put in your own TorBox, and opens torrents from addons that don't send ready links. It's on torbox.app under Settings, and stays on this phone.")
 }

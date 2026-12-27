@@ -57,7 +57,7 @@ class TorBox(
         "BAD_TOKEN", "AUTH_ERROR", "NO_AUTH" -> "TorBox didn't accept your API key."
         "PLAN_RESTRICTED_FEATURE" -> "This needs a paid TorBox plan."
         "ACTIVE_LIMIT" -> "Your TorBox account has too many active downloads. Remove some in TorBox and try again."
-        "DOWNLOAD_TOO_LARGE" -> "This is bigger than your TorBox plan allows."
+        "DOWNLOAD_TOO_LARGE" -> "This is bigger than your TorBox plan takes: 200 GB for one download on Essential and Standard, 1 TB on Pro."
         "MONTHLY_LIMIT", "COOLDOWN_LIMIT" -> "You've hit TorBox's download limit for now."
         else -> detail.ifBlank { "TorBox error ${code ?: http}" }
     }
@@ -97,6 +97,12 @@ class TorBox(
      * file. [status] gets plain progress messages ("Downloading on TorBox · 34%"). Cancelling the coroutine stops waiting.
      */
     suspend fun resolve(s: Source, season: Int?, episode: Int?, maxWaitMs: Long = 20 * 60_000L, status: (String) -> Unit = {}): Playable {
+        s.own?.let { o ->
+            val f = if (o.file != null) FilePicker.File(o.file, s.title.substringAfterLast(" / "), s.sizeBytes)
+                else FilePicker.choose(waitForFiles(o.type, o.id, maxWaitMs, status), season, episode) ?: throw TorBoxException(if (episode != null) "Couldn't tell which file is episode $episode. Pick it under Sources." else "No video file in this download.")
+            status("Getting it from your TorBox…")
+            return Playable(fileUrl(o.type, o.id, f.id), f.name.substringAfterLast('/'), f.size)
+        }
         return when (s.kind) {
             Source.Kind.DIRECT -> {
                 status("Getting the link from ${s.origin}…")
@@ -141,15 +147,29 @@ class TorBox(
 
     // ------------------------------------------------------------------------------------------ the account's own downloads (used by Zapline Books)
 
-    data class Item(val type: String, val id: Long, val name: String, val size: Long, val hash: String?, val ready: Boolean)
+    data class Item(val type: String, val id: Long, val name: String, val size: Long, val hash: String?, val ready: Boolean,
+        val files: List<FilePicker.File> = emptyList(), /** 0 to 100 while it's downloading. */ val progress: Int = 0, val added: String = "", val state: String = "") {
+        /** TorBox packs torrents of 100 files or more into one zip, unless told not to. */
+        val zipped: Boolean get() = ready && files.isNotEmpty() && files.none { FilePicker.isVideo(it.name) } && files.any { Regex("(?i)\\.(zip|rar|7z)$").containsMatchIn(it.name) }
+        val failed: Boolean get() = !ready && (state in terminalStates || state.startsWith("failed"))
+    }
 
-    /** Everything in the account: torrents, web downloads and Usenet. */
-    suspend fun library(): List<Item> = kotlinx.coroutines.coroutineScope {
+    /** The files in a list item. Their folder is part of what says which season they are, so it's put in front when missing. */
+    private fun filesOf(o: JSONObject): List<FilePicker.File> {
+        val a = o.optJSONArray("files") ?: return emptyList(); val name = o.optString("name")
+        return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { f ->
+            val n = f.optString("name").ifBlank { f.optString("short_name") }
+            FilePicker.File(f.optInt("id", i), if (a.length() == 1 || name.isBlank() || n.startsWith("$name/")) n else "$name/$n", f.optLong("size")) } }
+    }
+
+    /** Everything in the account: torrents, web downloads and Usenet. TorBox renews its own copy of the list every ten minutes; [fresh] asks for it as it is now. */
+    suspend fun library(fresh: Boolean = false): List<Item> = kotlinx.coroutines.coroutineScope {
         listOf("torrents", "webdl", "usenet").map { type ->
             async {
-                val a = try { get("$api/$type/mylist?limit=1000").optJSONArray("data") } catch (e: TorBoxException) { if (type == "torrents") throw e else null }
+                val a = try { get("$api/$type/mylist?limit=1000" + if (fresh) "&bypass_cache=true" else "").optJSONArray("data") } catch (e: TorBoxException) { if (type == "torrents") throw e else null }
                 if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
-                    Item(type, o.optLong("id"), o.optString("name"), o.optLong("size"), o.optString("hash").takeIf { it.length >= 32 }, o.optBoolean("download_present") || o.optBoolean("download_finished") || o.optBoolean("cached"))
+                    Item(type, o.optLong("id"), o.optString("name"), o.optLong("size"), o.optString("hash").takeIf { it.length >= 32 }, o.optBoolean("download_present") || o.optBoolean("download_finished") || o.optBoolean("cached"),
+                        filesOf(o), (o.optDouble("progress", 0.0).takeIf { !it.isNaN() } ?: 0.0).let { p -> (p * 100).toInt().coerceIn(0, 100) }, o.optString("created_at"), o.optString("download_state").lowercase())
                 }
             }
         }.awaitAll().flatten()
@@ -167,8 +187,7 @@ class TorBox(
         while (true) {
             val item = get("$api/$type/mylist?id=$id&bypass_cache=true").optJSONObject("data") ?: throw TorBoxException("TorBox lost track of this download.")
             val a = item.optJSONArray("files")
-            if ((item.optBoolean("download_present") || item.optBoolean("download_finished") || item.optBoolean("cached")) && a != null && a.length() > 0)
-                return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { f -> FilePicker.File(f.optInt("id", i), f.optString("name").ifBlank { f.optString("short_name") }, f.optLong("size")) } }
+            if ((item.optBoolean("download_present") || item.optBoolean("download_finished") || item.optBoolean("cached")) && a != null && a.length() > 0) return filesOf(item)
             val state = item.optString("download_state").lowercase()
             if (state in terminalStates || state.startsWith("failed")) throw TorBoxException("TorBox couldn't download this ($state).")
             if (System.currentTimeMillis() - start > maxWaitMs) throw TorBoxException("Still downloading on TorBox. It'll be in your TorBox library when it's done.")
@@ -191,9 +210,7 @@ class TorBox(
         while (true) {
             val item = get("$api/$type/mylist?id=$id&bypass_cache=true").optJSONObject("data")
                 ?: throw TorBoxException("TorBox lost track of this download.")
-            val files = item.optJSONArray("files")?.let { a ->
-                (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { f -> FilePicker.File(f.optInt("id", i), f.optString("name").ifBlank { f.optString("short_name") }, f.optLong("size")) } }
-            } ?: emptyList()
+            val files = filesOf(item)
             val state = item.optString("download_state").lowercase()
             val ready = item.optBoolean("download_present") || item.optBoolean("download_finished") || item.optBoolean("cached")
             if (ready && files.isNotEmpty()) {

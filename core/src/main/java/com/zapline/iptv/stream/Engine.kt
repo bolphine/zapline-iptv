@@ -48,6 +48,8 @@ class StreamEngine(
     private val library: Library?,
     /** Whether a TorBox key is set. Without one the addons' own links still play; plain torrents can't. */
     private val hasKey: () -> Boolean = { true },
+    /** The user's own TorBox downloads. */
+    private val shelf: Shelf? = null,
 ) {
     private val found = ConcurrentHashMap<String, SourceList>()
     private val links = ConcurrentHashMap<String, Pair<Playable, Long>>()
@@ -60,15 +62,20 @@ class StreamEngine(
     suspend fun sources(t: Target, refresh: Boolean = false): SourceList {
         if (!refresh) found[t.key]?.takeIf { System.currentTimeMillis() - it.fetchedAt < 15 * 60_000L }?.let { return it }
         val running = searching[t.key]?.takeIf { it.isActive && !refresh }
-        val job = running ?: shared.async { search(t) }.also { searching[t.key] = it }
+        val job = running ?: shared.async { search(t, refresh) }.also { searching[t.key] = it }
         try { return job.await() } finally { if (job.isCompleted) searching.remove(t.key, job) }
     }
 
-    private suspend fun search(t: Target): SourceList {
+    private suspend fun search(t: Target, refresh: Boolean): SourceList {
         val notes = ArrayList<String>()
-        val list = addons()
-        if (list.isEmpty()) throw NoSourcesConfigured()
+        val list = if (Shelf.isLoose(t.title.id)) emptyList() else addons()
+        if (list.isEmpty() && (shelf == null || !hasKey())) throw NoSourcesConfigured()
         val all = coroutineScope {
+            val mine = async {
+                if (shelf == null || !hasKey()) emptyList() else withTimeoutOrNull(12_000) {
+                    try { shelf.sources(t, refresh) } catch (e: Exception) { synchronized(notes) { notes += "Your TorBox: ${e.message ?: "no answer"}" }; emptyList() }
+                } ?: run { synchronized(notes) { notes += "Your TorBox took too long" }; emptyList() }
+            }
             val ad = list.map { a ->
                 async {
                     withTimeoutOrNull(12_000) {
@@ -76,8 +83,10 @@ class StreamEngine(
                     } ?: run { synchronized(notes) { notes += "${a.name} took too long" }; emptyList() }
                 }
             }
-            ad.awaitAll().flatten()
+            val own = mine.await(); val have = own.mapNotNull { it.hash }.toSet()
+            own + ad.awaitAll().flatten().filterNot { it.hash != null && it.hash.lowercase() in have }
         }
+        if (all.isEmpty() && list.isEmpty() && notes.isEmpty()) throw NoSourcesConfigured()
         // Torrents from addons don't say whether TorBox has them: ask.
         val unknown = all.filter { it.kind == Source.Kind.TORRENT && it.cached == null && it.hash != null }.map { it.hash!! }
         val cached = if (unknown.isEmpty() || !hasKey()) emptySet() else try { torbox.cachedHashes(unknown) } catch (_: Exception) { emptySet() }

@@ -107,10 +107,12 @@ data class Release(
                 else -> SourceKind.UNKNOWN
             }
             // S01E02, S01E02E03, 1x02, "Season 1", S01 alone (pack), S01-S05 (pack)
-            val se = Regex("\\bs(\\d{1,2}) ?e(\\d{1,3})", RegexOption.IGNORE_CASE).find(t)
-                ?: Regex("\\b(\\d{1,2})x(\\d{2,3})\\b").find(t)
+            // "Pack name / file name": the file says which episode it is.
+            val across = SeasonRange.acrossSeasons(name) != null
+            val parts = if (" / " in t) listOf(t.substringAfterLast(" / "), t.substringBeforeLast(" / ")) else listOf(t)
+            val se = parts.firstNotNullOfOrNull { p -> if (across && p == parts.last()) null else Regex("\\bs(\\d{1,2}) ?e(\\d{1,3})", RegexOption.IGNORE_CASE).find(p) ?: Regex("\\b(\\d{1,2})x(\\d{2,3})\\b").find(p) }
             val seasonOnly = Regex("\\b(?:s|season ?)(\\d{1,2})\\b(?! ?e\\d)", RegexOption.IGNORE_CASE).find(t)
-            val multiSeason = has(t, "\\bs\\d{1,2} ?- ?s?\\d{1,2}\\b", "\\bseasons?\\b ?\\d+ ?(-|to|&) ?\\d+", "\\bcomplete( series)?\\b", "\\bcollection\\b")
+            val multiSeason = across || SeasonRange.of(name).size > 1 || has(t, "\\bs\\d{1,2} ?- ?s?\\d{1,2}\\b", "\\bseasons?\\b ?\\d+ ?(-|to|&) ?\\d+", "\\bcomplete( series)?\\b", "\\bcollection\\b")
             val season = se?.groupValues?.get(1)?.toInt() ?: seasonOnly?.groupValues?.get(1)?.toInt()
             val episode = se?.groupValues?.get(2)?.toInt()
             val langs = langWords.filter { (_, re) -> has(t, re) }.keys
