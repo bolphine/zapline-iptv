@@ -127,6 +127,12 @@ class OfflineUiTest {
         d.remove(a.key); assertNull(d.find(a.key)); waitFor("the file is gone") { !File(a.file).exists() }
     }
 
+    @Test fun yourOwnFilePlaysWhateverTheListingSays() {
+        launch(listOf(film.copy(runtimeMin = 180)), "down"); val t = Target(TitleDetail(film.title, 180, emptyList(), emptyList(), emptyList(), null, null, null), null); val e = vm.playback.entry(t); val x = PlaybackHooks.extras!!
+        assertNull(x.notReal(e, e.variants[0], 10 * 60_000L)); x.progress(e, e.variants[0], 5 * 60_000L, 10 * 60_000L); assertEquals(5 * 60_000L, vm.library.progress("tt7770002")!!.positionMs)
+        assertNotNull("an error clip saved by an older version", x.notReal(e, e.variants[0], 5_000))
+    }
+
     /** Downloads made with 2.5 and older, by Android's own download manager. */
     @Test fun olderDownloadsCarryOver() {
         val f = File(movies, "Old Show S01E02.mkv").apply { writeBytes(ByteArray(3000)) }
@@ -140,6 +146,9 @@ class OfflineUiTest {
         launch(emptyList(), "up"); val detail = TitleDetail(Title("tt7770009", "series", "Show"), 50, emptyList(), emptyList(), listOf(Episode(1, 1, "Pilot", null, null, 0)), null, null, null); val t = Target(detail, detail.episodes[0]); val e = vm.playback.entry(t); val x = PlaybackHooks.extras!!
         assertEquals("That source sent a 5-second clip instead of the real thing.", x.notReal(e, e.variants[0], 5_100)); assertNull(x.notReal(e, e.variants[0], 48 * 60_000L))
         x.progress(e, e.variants[0], 5_100, 5_100); assertNull("not counted as watched", vm.library.progress("tt7770009", 1, 1)); x.progress(e, e.variants[0], 60_000, 48 * 60_000L); assertNotNull(vm.library.progress("tt7770009", 1, 1))
+        // A sample is passed over; two sources with the same length mean the listing has the running time wrong.
+        assertNotNull(x.notReal(e, e.variants[0], 4 * 60_000L)); assertNull(x.notReal(e, e.variants[1], 4 * 60_000L + 2_000)); x.progress(e, e.variants[1], 200_000, 4 * 60_000L + 2_000); assertEquals(200_000L, vm.library.progress("tt7770009", 1, 1)!!.positionMs)
+        assertNotNull("a clip stays a clip", x.notReal(e, e.variants[0], 5_100)); assertNotNull(x.notReal(e, e.variants[1], 5_100))
     }
 }
 

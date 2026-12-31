@@ -166,7 +166,7 @@ class StreamPlayback(
     override fun progress(entry: PlayEntry, ch: Channel, posMs: Long, durMs: Long) {
         val t = targets[entry.key] ?: return
         val src = playedSource[entry.key + "#" + slotOf(ch.url)]
-        if (isClip(t, src, durMs)) return
+        if (isClip(t, slotOf(ch.url), src, durMs)) return
         library.record(t.title, t.season, t.ep, t.episode?.name, posMs, durMs)
         // It's really being watched: the next episode comes from the same release.
         if (src != null && t.title.isSeries && posMs > 60_000 && releaseKept.put(t.title.id, src.key) != src.key)
@@ -174,10 +174,21 @@ class StreamPlayback(
     }
     private val releaseKept = ConcurrentHashMap<String, String>()
 
-    private fun isClip(t: Target, src: Source?, durMs: Long) = !Shelf.isLoose(t.title.id) && Clip.isOne(durMs, t.detail.runtimeMin, t.season == 0, src?.fileBytes ?: 0)
+    /** Lengths that were turned down as too short to be the film, and those that turned out to be right. */
+    private val turnedDown = ConcurrentHashMap<String, List<Long>>(); private val right = ConcurrentHashMap<String, Long>()
+    private fun near(a: Long, b: Long) = kotlin.math.abs(a - b) <= maxOf(a, b) * 3 / 100
+
+    private fun isClip(t: Target, slot: Int, src: Source?, durMs: Long): Boolean = when {
+        Shelf.isLoose(t.title.id) || right[t.key]?.let { near(it, durMs) } == true -> false
+        // Your own file plays whatever its running time is said to be, unless it's plainly an error clip.
+        durMs > 60_000 && fileFor(t, slot) != null -> false
+        else -> Clip.isOne(durMs, t.detail.runtimeMin, t.season == 0, src?.fileBytes ?: 0)
+    }
     override fun notReal(entry: PlayEntry, ch: Channel, durMs: Long): String? {
         val t = targets[entry.key] ?: return null; val src = playedSource[entry.key + "#" + slotOf(ch.url)]
-        if (!isClip(t, src, durMs)) return null
+        if (!isClip(t, slotOf(ch.url), src, durMs)) return null
+        // Another one (or the same again) with the very same length: then it's the running time in the listing that's wrong.
+        if (durMs >= 120_000) { val had = turnedDown[t.key].orEmpty(); if (had.any { near(it, durMs) }) { right[t.key] = durMs; return null }; turnedDown[t.key] = had + durMs }
         src?.let { engine.markBad(it, t) }
         return Clip.say(durMs)
     }

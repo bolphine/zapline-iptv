@@ -74,8 +74,10 @@ adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; adb
 start; look 6-offline 6; see "No connection" "without a connection"; tap "Play The Sopranos S01E02"; look 7-offline-playing 30
 # The battery dies: no goodbye.
 adb shell "kill -9 \$(pidof $PKG)"; sleep 2; read -r P L <<< "$(place 1 2)"; echo "S01E02 is at $P of $L"; [ "$P" -gt 9000 ] && [ "$L" -gt 590000 ] || fail "the place in S01E02 was lost"
-start; look 8-offline-again 6; see "Home Alone" "the download in the Movies folder"; tap "Play Home Alone"; look 9-shared-playing 15
+start; look 8-offline-again 6; see "Home Alone" "the download in the Movies folder"; tap "Play Home Alone"; look 9-shared-playing 30
 adb shell input keyevent KEYCODE_BACK; sleep 2; adb shell input keyevent KEYCODE_BACK; sleep 1
+# Ten minutes of a film that's said to last 103: a file on the phone plays all the same.
+read -r P L <<< "$(place -1 -1)"; echo "Home Alone is at $P of $L"; [ "$P" -gt 9000 ] && [ "$L" -lt 700000 ] || fail "the download in the Movies folder didn't play"
 [ -s "$OUT/asked.txt" ] && fail "it asked the internet for something: $(head -3 "$OUT/asked.txt")"
 adb shell cmd connectivity airplane-mode disable; adb shell svc wifi enable; adb shell svc data enable; start >/dev/null; look 10-online 25; where "No connection" >/dev/null && fail "it still says there's no connection"
 [ $bad = 0 ] && echo "No crashes, and everything worked."; exit $bad
