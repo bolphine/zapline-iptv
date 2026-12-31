@@ -14,16 +14,23 @@ permissions:
 jobs:
   open:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: { api: [30, 34, 35] }
     steps:
       - uses: actions/checkout@v5
+      # On the smoke branch: what's there, built like a release (signed with a debug key).
+      - uses: actions/setup-java@v5
+        if: github.event_name == 'push'
+        with: { distribution: temurin, java-version: 17 }
+      - if: github.event_name == 'push'
+        run: ./gradlew assembleStreamRelease --console=plain && mkdir apk && cp app/build/outputs/apk/stream/release/*.apk apk/
       - name: Fetch the APK
+        if: github.event_name != 'push'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          tag="${{ inputs.tag }}"; [ -n "$tag" ] || tag=$(cat tools/smoke-tag 2>/dev/null || gh release list --limit 30 --json tagName --jq '[.[].tagName|select(startswith("stream-v"))][0]')
+          tag="${{ inputs.tag }}"; [ -n "$tag" ] || tag=$(gh release list --limit 30 --json tagName --jq '[.[].tagName|select(startswith("stream-v"))][0]')
           echo "$tag"; gh release download "$tag" --pattern '*.apk' --dir apk; ls -la apk
       - name: Let the emulator use KVM
         run: |

@@ -17,6 +17,8 @@ class StreamApp : Application(), ImageLoaderFactory {
             // in-memory cache small and use 16-bit colour, which halves the memory per image with no visible loss.
             .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (tv) 0.12 else 0.2).build() }
             .allowRgb565(tv)
+            // Pictures of downloads are kept with them, so they show without a connection.
+            .components { val kept = Downloads.of(this@StreamApp).extras; add(coil.map.Mapper<String, java.io.File> { data, _ -> kept.picture(data) }) }
             .build()
     }
 

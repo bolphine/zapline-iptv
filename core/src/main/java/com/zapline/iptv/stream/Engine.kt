@@ -60,6 +60,7 @@ class StreamEngine(
     private val linkTtl = 3 * 3600_000L
 
     suspend fun sources(t: Target, refresh: Boolean = false): SourceList {
+        if (refresh) bad.keys.removeAll { it.startsWith("${t.key}|") }
         if (!refresh) found[t.key]?.takeIf { System.currentTimeMillis() - it.fetchedAt < 15 * 60_000L }?.let { return it }
         val running = searching[t.key]?.takeIf { it.isActive && !refresh }
         val job = running ?: shared.async { search(t, refresh) }.also { searching[t.key] = it }
@@ -100,6 +101,14 @@ class StreamEngine(
         return SourceList(ranked, notes).also { found[t.key] = it }
     }
 
+    // Sources that sent an error clip a moment ago.
+    private val bad = ConcurrentHashMap<String, Long>()
+    fun isBad(s: Source, t: Target) = bad["${t.key}|${s.key}"]?.let { System.currentTimeMillis() - it < 10 * 60_000L } == true
+    /** [s] sent something that isn't the film: leave it for ten minutes while there's anything else. */
+    fun markBad(s: Source, t: Target) { bad["${t.key}|${s.key}"] = System.currentTimeMillis(); forgetLink(s, t) }
+    /** Picked by hand: try it whatever happened before. */
+    fun giveChance(s: Source, t: Target) { bad.remove("${t.key}|${s.key}") }
+
     /** Settings changed (addons, key, limits): search again next time. */
     fun forgetAll() { found.clear() }
 
@@ -109,6 +118,7 @@ class StreamEngine(
     fun cachedLink(s: Source, t: Target): Playable? = links["${t.key}|${s.key}"]?.takeIf { System.currentTimeMillis() - it.second < linkTtl }?.first
 
     suspend fun link(s: Source, t: Target, status: (String) -> Unit = {}): Playable {
+        if (isBad(s, t) && found[t.key]?.usable.orEmpty().any { !isBad(it, t) }) throw TorBoxException("That source sent an error clip a moment ago.")
         cachedLink(s, t)?.let { return it }
         val k = "${t.key}|${s.key}"
         // Already being fetched (e.g. "get ready ahead" when Play is pressed): wait for that one, don't add it twice.
@@ -122,7 +132,7 @@ class StreamEngine(
 
     /** Gets the best instant source's link ready in the background. Never adds anything that would need downloading. */
     suspend fun prepare(t: Target): Playable? {
-        val best = sources(t).best ?: return null
+        val best = sources(t).usable.let { l -> l.firstOrNull { !isBad(it, t) } ?: l.firstOrNull() } ?: return null
         if (!best.instant) return null
         return try { link(best, t) } catch (_: Exception) { null }
     }

@@ -57,7 +57,12 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     val settings = StreamSettings(app)
     val device = Device.detect(app)
     val library = Library(settings.store)
-    val cinemeta = Cinemeta()
+    /** The film library on the phone, and whether there's a connection. */
+    val downloads = Downloads.of(app)
+    val net = Net.of(app)
+    /** No network use: chosen, or because there's none. */
+    fun isOffline() = settings.offlineMode || net.down.value
+    val cinemeta = Cinemeta(store = java.io.File(app.filesDir, "titles"), offline = ::isOffline, always = { downloads.items.value.map { it.title.id }.toSet() })
     private var addonCache: Pair<List<String>, List<StremioAddon>>? = null
     // Tests point these at a local fake TorBox.
     val torbox = TorBox({ settings.torboxKey }, api = System.getProperty("zapline.torbox.api") ?: "https://api.torbox.app/v1/api")
@@ -67,9 +72,10 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     /** An addon link opened from the browser ("Install" on its page), waiting to be saved. */
     val incomingAddon = MutableStateFlow<String?>(null)
     val hasSources = MutableStateFlow(settings.addons.isNotEmpty() || settings.torboxKey.isNotBlank())
-    val downloads = Downloads(app, settings)
     val recommender = Recommender(cinemeta, library)
-    val playback = StreamPlayback(engine, library, settings, downloads = downloads).also { it.install() }
+    val playback = StreamPlayback(engine, library, settings, downloads = downloads, offline = ::isOffline).also { it.install() }
+    /** Opened from a download's notification. */
+    val showDownloads = MutableStateFlow(false)
     /** Message from the last download request ("Downloading to your phone…"). */
     val downloadNote = MutableStateFlow<String?>(null)
 
@@ -86,9 +92,67 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
     private var suggestJob: Job? = null
 
+    // ------------------------------------------------------------------------------------------ without a connection
+
+    /** The screen with only what's on the phone: not shown, asked for, shown because there's no connection, or there's one again. */
+    enum class Offline { NO, CHOSEN, NO_CONNECTION, BACK }
+    val offline = MutableStateFlow(if (settings.offlineMode) Offline.CHOSEN else if (net.down.value) Offline.NO_CONNECTION else Offline.NO)
+    /** "Open everything anyway", until the connection changes. */
+    private var anyway = false
+
+    private fun connectionChanged(down: Boolean) {
+        if (down) { if (offline.value == Offline.BACK || offline.value == Offline.NO && !anyway) offline.value = Offline.NO_CONNECTION; return }
+        anyway = false
+        // Not pulled away from under a finger: it says there's a connection again, and goes the next time the app is opened.
+        if (offline.value == Offline.NO_CONNECTION) offline.value = Offline.BACK
+        if (!settings.offlineMode) { if (home.value.rows.none { it.title != "Your watchlist" } && !home.value.loading) { loadHome(); if (hasKey.value) checkAccount() }; downloads.kick(); fillIn() }
+    }
+    fun setOfflineMode(on: Boolean) { settings.offlineMode = on; offline.value = if (on) Offline.CHOSEN else if (net.down.value) Offline.NO_CONNECTION else Offline.NO; if (on) { title.value = null; browse.value = null; season.value = null } else { connectionChanged(net.down.value) } }
+    fun leaveOffline() { if (settings.offlineMode) { setOfflineMode(false); return }; anyway = net.down.value; offline.value = Offline.NO; if (home.value.rows.isEmpty() && !home.value.loading) loadHome() }
+    fun cameBack() { downloads.settle(); net.check(); if (offline.value == Offline.BACK) offline.value = Offline.NO; if (!isOffline()) { downloads.kick(); fillIn() } }
+
+    /** A download's link ran out: the same file again if it's still there, else the best there is now. */
+    private suspend fun renew(k: Kept, clip: Boolean): Triple<Playable, Source, Boolean> {
+        val d = Kept.detail(k.title.id, listOf(k), detail(k.title.type, k.title.id))!!
+        val t = Target(d, if (k.season == null) null else d.episodes.first { it.season == k.season && it.episode == k.episode })
+        val l = engine.sources(t, refresh = !clip).usable
+        if (clip) l.firstOrNull { it.key == k.source }?.let { engine.markBad(it, t) }
+        val same = if (clip) null else l.firstOrNull { it.key == k.source } ?: l.firstOrNull { k.release.isNotEmpty() && it.title == k.release }
+        val src = same ?: l.firstOrNull { it.instant && !engine.isBad(it, t) } ?: throw TorBoxException("No sources for it right now.")
+        engine.forgetLink(src, t)
+        return Triple(engine.link(src, t), src, same != null)
+    }
+
+    private var filling: Job? = null
+    /** Keeps what each download needs to be watched without a connection: details, pictures, subtitles and skip times. */
+    fun fillIn() { if (filling?.isActive == true) return
+        filling = downloads.bg.launch { downloads.items.value.filter { !downloads.extras.complete(it.key) && it.failed == null }.forEach { k -> if (!isOffline()) runCatching { keepExtras(k) } } } }
+
+    private suspend fun keepExtras(k: Kept) {
+        val d = detail(k.title.type, k.title.id); val x = downloads.extras; val ep = d.episodes.firstOrNull { it.season == k.season && it.episode == k.episode }
+        val pictures = listOfNotNull(d.title.poster, k.title.poster, d.title.background, d.title.logo, ep?.thumbnail, keptPicture(k)).distinct()
+        x.uses(k.key, pictures); pictures.forEach { u -> runCatching { x.savePicture(TorBox.defaultClient, u) } }
+        if (!Shelf.isLoose(k.title.id)) {
+            val found = Subtitles().let { s -> s.find(k.title.type, k.title.id, k.season, k.episode, settings.subtitleLangs, k.release).groupBy { it.lang }.values.flatMap { l -> l.mapNotNull { one -> runCatching { one to s.load(one) }.getOrNull()?.takeIf { it.second.cues.isNotEmpty() } }.take(2) } }
+            x.saveSubtitles(k.key, found)
+            x.saveSkips(k.key, SkipTimes().get(k.title.id, k.season, k.episode, d.tmdbId, if (k.title.isSeries) d.tvdbId else null))
+        }
+        x.setComplete(k.key)
+    }
+
+    /** Plays a download, with the show's next ones after it. */
+    fun playKept(k: Kept, fromStart: Boolean = false, play: (List<com.zapline.iptv.player.PlayEntry>) -> Unit) = viewModelScope.launch {
+        if (fromStart) library.rewind(k.title.id, k.season, k.episode)
+        val all = downloads.ready(); val d = Kept.detail(k.title.id, all + k, if (Shelf.isLoose(k.title.id)) null else cinemeta.saved(k.title.id)) ?: return@launch
+        play((listOf(k) + Kept.after(k, all)).map { x -> playback.entry(Target(d, if (x.season == null) null else d.episodes.first { it.season == x.season && it.episode == x.episode })) })
+    }
+    fun progressOf(k: Kept) = library.progress(k.title.id, k.season, k.episode)
+
+    // Below what it uses: these have to exist first.
     init {
-        loadHome()
-        if (hasKey.value) checkAccount()
+        downloads.renew = ::renew
+        if (isOffline()) home.value = HomeState(loading = false, error = "No connection.") else { loadHome(); if (hasKey.value) checkAccount() }
+        viewModelScope.launch { net.down.collect { connectionChanged(it) } }
     }
 
     private fun addons(): List<StremioAddon> {
@@ -399,6 +463,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         val st = title.value ?: return
         val d = st.detail ?: return
         val t = Target(d, st.episode)
+        if (downloads.find(t.key)?.let { !it.done } == true) { downloads.resume(t.key); return }
         viewModelScope.launch {
             downloadNote.value = "Getting the link…"
             try {
@@ -406,8 +471,8 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
                 val src = list.usable.firstOrNull { it.instant } ?: list.best
                     ?: throw IllegalStateException("No sources to download.")
                 val link = engine.link(src, t) { downloadNote.value = it }
-                downloads.start(t, link, src)
-                downloadNote.value = "Downloading ${Source.sizeLabel(link.sizeBytes) ?: ""} to your phone. You can watch it offline from Library."
+                downloads.add(t, link, src); fillIn()
+                downloadNote.value = null
             } catch (e: Exception) { downloadNote.value = e.message ?: "Couldn't start the download." }
         }
     }
@@ -466,7 +531,7 @@ class StreamViewModel(app: Application) : AndroidViewModel(app) {
         .map { f -> Shelf.looseTitle(i, f).let { looseTitles[it.id] = it; playback.entry(Target(looseDetail(it), null)) } }
     private fun looseDetail(t: Title) = TitleDetail(t, null, emptyList(), emptyList(), emptyList(), null, null, null)
     private suspend fun detail(type: String, id: String): TitleDetail = if (!Shelf.isLoose(id)) cinemeta.detail(type, id)
-        else looseDetail(looseTitles[id] ?: library.history().firstOrNull { it.title.id == id }?.title ?: throw IllegalStateException("This isn't in your TorBox any more."))
+        else looseDetail(looseTitles[id] ?: downloads.items.value.firstOrNull { it.title.id == id }?.title ?: library.history().firstOrNull { it.title.id == id }?.title ?: throw IllegalStateException("This isn't in your TorBox any more."))
 
     // ------------------------------------------------------------------------------------------ building the player queue
 

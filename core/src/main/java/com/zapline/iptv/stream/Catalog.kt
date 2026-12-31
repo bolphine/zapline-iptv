@@ -62,7 +62,14 @@ private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() e
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
 /** Stremio's public catalogue: popular lists, search, and full details with episodes. No key needed. */
-class Cinemeta(private val http: OkHttpClient = TorBox.defaultClient, private val base: String = "https://v3-cinemeta.strem.io") {
+class Cinemeta(
+    private val http: OkHttpClient = TorBox.defaultClient, private val base: String = "https://v3-cinemeta.strem.io",
+    /** Where details are kept, so titles opened before (and downloads) still open without a connection. */
+    private val store: java.io.File? = null,
+    private val offline: () -> Boolean = { false },
+    /** Titles whose details are never cleared out. */
+    private val always: () -> Set<String> = { emptySet() },
+) {
     private val metaCache = ConcurrentHashMap<String, TitleDetail>()
 
     /** [list]: "top" (popular), "imdbRating" (best rated), "year". */
@@ -90,10 +97,20 @@ class Cinemeta(private val http: OkHttpClient = TorBox.defaultClient, private va
 
     suspend fun detail(type: String, id: String): TitleDetail {
         metaCache[id]?.let { return it }
-        val d = withContext(Dispatchers.IO) { parseDetail(JSONObject(httpGet(http, "$base/meta/$type/$id.json")).getJSONObject("meta"), type) }
-        metaCache[id] = d
-        return d
+        if (offline()) return saved(id) ?: throw java.io.IOException("You're offline, and this one's details aren't on your phone.")
+        return try {
+            withContext(Dispatchers.IO) { val m = JSONObject(httpGet(http, "$base/meta/$type/$id.json")).getJSONObject("meta"); parseDetail(m, type).also { save(id, type, m) } }.also { metaCache[id] = it }
+        } catch (e: java.io.IOException) { saved(id) ?: throw e }
     }
+
+    /** The details as they were last seen. */
+    suspend fun saved(id: String): TitleDetail? = metaCache[id] ?: withContext(Dispatchers.IO) { try { JSONObject(java.io.File(store ?: return@withContext null, "$id.json").readText()).let { parseDetail(it.getJSONObject("meta"), it.getString("type")) } } catch (_: Exception) { null } }
+
+    private fun save(id: String, type: String, m: JSONObject) { val dir = store ?: return
+        try {
+            dir.mkdirs(); val t = java.io.File(dir, "$id.new"); t.writeText(JSONObject().put("type", type).put("meta", m).toString()); t.renameTo(java.io.File(dir, "$id.json"))
+            val all = dir.listFiles().orEmpty(); if (all.size > 250) { val keep = always(); all.sortedBy { it.lastModified() }.filter { it.nameWithoutExtension !in keep }.take(all.size - 200).forEach { it.delete() } }
+        } catch (_: java.io.IOException) {} }
 
     companion object {
         val genres = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History",

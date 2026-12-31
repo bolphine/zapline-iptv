@@ -137,7 +137,7 @@ internal fun TitleScreen(vm: StreamViewModel, st: TitleState, nav: StreamNav, on
                         Row(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             IconAction(if (inList) Icons.Default.Check else Icons.Default.Add, if (inList) "Saved" else "My list", lit = inList) { inList = vm.toggleWatchlist(t) }
                             IconAction(Icons.Default.Tune, "Sources") { showSources = true }
-                            DownloadButton(vm, st)
+                            DownloadButton(vm, st, nav)
                             d.trailerYoutube?.let { yt -> IconAction(Icons.Outlined.Movie, "Trailer") { nav.openUrl("https://www.youtube.com/watch?v=$yt") } }
                         }
                         DownloadNote(vm, st)

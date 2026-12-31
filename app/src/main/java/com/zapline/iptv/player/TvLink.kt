@@ -101,6 +101,7 @@ object TvLink {
         internal var relay: FileRelay? = null; internal var file: FileTracks? = null
         /** Show the TV the file just as it is. */
         internal var plain = false; internal var changed = false
+        internal val made = System.currentTimeMillis()
         internal fun again(at: Long) = Order(entry, variant, link, at, res, picked).also { it.relay = relay; it.file = file; it.plain = plain }
     }
 
@@ -207,6 +208,14 @@ object TvLink {
             if (o.changed && !o.plain) { wantAudio = null; if (wantSub !is Sub.Found) wantSub = null; send(o.again(status.positionMs).also { it.plain = true }); notice = "${s.tv.name} wouldn't play it with those tracks picked out, so it's choosing by itself. Another version may work."; stubborn = true; return }
             if (!o.picked && another()) return
         }
+        // An addon's error clip or a sample instead of the film: another version, from the same place, and nothing counts as watched.
+        run {
+            val o = now!!; val x2 = PlaybackHooks.extras?.takeIf { handled(o.entry, o.variant) != null } ?: return@run; val long = maxOf(x.durationMs, status.durationMs)
+            if (x.state !in setOf(TvSession.State.PLAYING, TvSession.State.PAUSED, TvSession.State.FINISHED)) return@run
+            val why = x2.notReal(o.entry, o.entry.variants.getOrNull(o.variant) ?: return@run, long) ?: if (x.state == TvSession.State.FINISHED && long <= 0 && System.currentTimeMillis() - o.made < 40_000) "That source ended after a few seconds." else return@run
+            tried += o.variant; if (!another(o.startMs, "$why Trying another…")) trouble(why)
+            return
+        }
         val old = status; tell(x); val t = System.currentTimeMillis()
         if (x.state == TvSession.State.PLAYING && t - savedAt > 5_000 || x.state != old.state && x.state in setOf(TvSession.State.PAUSED, TvSession.State.STOPPED, TvSession.State.FINISHED, TvSession.State.LOST)) { savedAt = t; keep() }
         if (x.state == TvSession.State.PLAYING) extras(s, x)
@@ -236,10 +245,10 @@ object TvLink {
     /** Saves a place reached on a TV, as if it had been watched on the phone. */
     fun place(ctx: Context, e: PlayEntry, ch: Channel, posMs: Long, durMs: Long) { try { if (handled(e, 0) != null) PlaybackHooks.extras?.progress(e, ch, posMs, durMs) else com.zapline.iptv.data.Prefs(ctx).saveResume(ch.url, posMs, durMs) } catch (_: Exception) {} }
 
-    private fun another(): Boolean {
+    private fun another(at: Long = status.positionMs, say: String = "That version didn't play on the TV. Trying another…"): Boolean {
         val e = queue.getOrNull(index)?.takeIf { it.key == key } ?: return false
         if (tried.size > 3 || e.variants.indices.all { it in tried }) return false
-        go(e, status.positionMs, "That version didn't play on the TV. Trying another…"); return true
+        go(e, at, say); return true
     }
 
     /** Whether [b] is the next episode of the same show as [a]. */

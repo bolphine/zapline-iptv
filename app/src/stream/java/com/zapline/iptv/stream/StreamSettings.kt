@@ -47,6 +47,10 @@ class StreamSettings(ctx: Context) {
     var addons: List<String>
         get() = p.getString("addons", "")!!.lines().map { it.trim() }.filter { it.startsWith("http") || it.startsWith("stremio://") }
         set(v) = p.edit().putString("addons", v.joinToString("\n")).apply()
+    /** Only what's on the phone, whatever the connection. */
+    var offlineMode: Boolean get() = p.getBoolean("offlineMode", false); set(v) = p.edit().putBoolean("offlineMode", v).apply()
+    /** Where new downloads go: one of Downloads.places(). */
+    var place: String get() = p.getString("place", "app")!!; set(v) = p.edit().putString("place", v).apply()
     var accent: Int get() = p.getInt("accent", 0xFF7FD1C7.toInt()); set(v) = p.edit().putInt("accent", v).apply()
 
     fun rules(device: Device) = PickRules(

@@ -127,13 +127,16 @@ import com.zapline.iptv.ui.Haptics
 import com.zapline.iptv.ui.Palette
 import com.zapline.iptv.ui.PrimaryButton
 
-private enum class Tab(val label: String, val icon: ImageVector) { HOME("Home", Icons.Default.Home), SEARCH("Search", Icons.Default.Search), LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings) }
+private enum class Tab(val label: String, val icon: ImageVector) { HOME("Home", Icons.Default.Home), SEARCH("Search", Icons.Default.Search), DOWNLOADS("Downloads", Icons.Default.Download), LIBRARY("Library", Icons.Default.VideoLibrary), SETTINGS("Settings", Icons.Default.Settings) }
 
 /** Room for the floating bar at the bottom of every list. */
 internal val BarSpace = 116.dp
 
 @Composable
 fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
+    val offline by vm.offline.collectAsState(); val openTitle by vm.title.collectAsState()
+    // Nothing here needs a connection, so nothing that does is in the way. A page that's open stays until it's closed.
+    if (offline != StreamViewModel.Offline.NO && openTitle == null) { OfflineScreen(vm, nav, offline); return }
     val hasSources by vm.hasSources.collectAsState()
     var skipped by rememberSaveable { mutableStateOf(false) }
     if (!hasSources && !skipped) { SetupScreen(vm) { skipped = true }; return }
@@ -141,6 +144,8 @@ fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
     val title by vm.title.collectAsState()
     val browse by vm.browse.collectAsState()
     val season by vm.season.collectAsState()
+    val toDownloads by vm.showDownloads.collectAsState()
+    LaunchedEffect(toDownloads) { if (toDownloads) { vm.showDownloads.value = false; vm.title.value = null; vm.browse.value = null; vm.season.value = null; tab = Tab.DOWNLOADS } }
     BackHandler(tab != Tab.HOME && title == null && browse == null && season == null) { tab = Tab.HOME }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
@@ -148,6 +153,7 @@ fun StreamRoot(vm: StreamViewModel, nav: StreamNav) {
             when (t) {
                 Tab.HOME -> HomeScreen(vm, nav)
                 Tab.SEARCH -> SearchScreen(vm)
+                Tab.DOWNLOADS -> DownloadsScreen(vm, nav)
                 Tab.LIBRARY -> LibraryScreen(vm, nav)
                 Tab.SETTINGS -> StreamSettingsScreen(vm)
             }
@@ -196,7 +202,7 @@ private fun FloatingBar(tab: Tab, modifier: Modifier, onTab: (Tab) -> Unit) {
             Tab.entries.forEach { t ->
                 val on = t == tab
                 Row(Modifier.clip(RoundedCornerShape(24.dp)).background(if (on) Palette.Tally else Color.Transparent).clickable { Haptics.tick(view); onTab(t) }
-                    .animateContentSize().height(46.dp).padding(horizontal = if (on) 18.dp else 17.dp), verticalAlignment = Alignment.CenterVertically) {
+                    .animateContentSize().height(46.dp).padding(horizontal = if (on) 16.dp else 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(t.icon, t.label, Modifier.size(23.dp), tint = if (on) Palette.OnTally else Palette.Muted)
                     if (on) Text(t.label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, color = Palette.OnTally)
                 }
@@ -389,7 +395,7 @@ internal fun Poster(t: Title, modifier: Modifier = Modifier, caption: Boolean = 
 /** Tap plays it from where you stopped; the corner button opens the page; hold to take it off the row. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UpNextCard(u: UpNext, onInfo: () -> Unit, onRemove: () -> Unit, onPlay: () -> Unit) {
+internal fun UpNextCard(u: UpNext, onInfo: () -> Unit, onRemove: () -> Unit, onPlay: () -> Unit) {
     var asking by remember(u.title.id) { mutableStateOf(false) }
     Column(Modifier.width(272.dp).clip(RoundedCornerShape(18.dp)).background(Palette.Night.copy(alpha = 0.92f)).combinedClickable(onClick = { if (asking) asking = false else onPlay() }, onLongClick = { asking = true })) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Palette.Dusk)) {
@@ -547,11 +553,10 @@ private fun LibraryScreen(vm: StreamViewModel, nav: StreamNav) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Text("Library", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.headlineMedium)
         LazyRow(Modifier.padding(vertical = 14.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(listOf("Watchlist", "TorBox", "Coming up", "Downloads", "History")) { i, l -> Chip(l, which == i) { which = i } }
+            itemsIndexed(listOf("Watchlist", "TorBox", "Coming up", "History")) { i, l -> Chip(l, which == i) { which = i } }
         }
         if (which == 1) { OwnLibrary(vm, nav); return@Column }
         if (which == 2) { ComingUp(vm); return@Column }
-        if (which == 3) { DownloadsList(vm, nav); return@Column }
         @Suppress("UNUSED_EXPRESSION") h
         val items = if (which == 0) vm.library.watchlist() else vm.library.history().map { it.title }.distinctBy { it.id }
         if (items.isEmpty()) Notice(if (which == 0) "Nothing saved yet. Tap My list on anything that looks good." else "Nothing watched yet", null)
@@ -588,31 +593,6 @@ internal fun whenAirs(t: Long): String {
     val d = java.time.Instant.ofEpochMilli(t).atZone(z).toLocalDate(); val days = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(z), d)
     return when { days <= 0L -> "Today"; days == 1L -> "Tomorrow"; days < 7 -> d.format(java.time.format.DateTimeFormatter.ofPattern("EEEE", java.util.Locale.UK)); days < 300 -> d.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.UK)); else -> d.format(java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.UK)) }
 }
-
-@Composable
-private fun DownloadsList(vm: StreamViewModel, nav: StreamNav) {
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2000); tick++ } }
-    @Suppress("UNUSED_EXPRESSION") tick
-    val items = vm.downloads.all()
-    if (items.isEmpty()) { Notice("No downloads", null); Hint("Open a film or episode and tap Download to watch it offline."); return }
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = BarSpace)) {
-        items(items, key = { it.key }) { d ->
-            val (state, f) = vm.downloads.state(d)
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(Palette.Night)
-                .clickable { vm.open(d.title.type, d.title.id, d.season, d.episode) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Palette.Dusk)) { AsyncImage(d.title.poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(d.title.name + (d.code?.let { " · $it" } ?: ""), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(when (state) { Downloads.State.DONE -> "Ready offline · ${d.label}"; Downloads.State.RUNNING -> "Downloading ${(f * 100).toInt()}%"; Downloads.State.FAILED -> "Failed"; else -> "Missing" },
-                        style = MaterialTheme.typography.bodySmall, color = if (state == Downloads.State.DONE) Palette.TallyText else Palette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text("Delete", Modifier.clip(RoundedCornerShape(12.dp)).clickable { vm.downloads.remove(d.key); tick++ }.padding(8.dp), style = MaterialTheme.typography.labelLarge, color = Palette.Muted)
-            }
-        }
-    }
-}
-
 
 // ================================================================== first run
 

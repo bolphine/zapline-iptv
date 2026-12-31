@@ -27,6 +27,7 @@ class StreamPlayback(
     private val skips: SkipTimes = SkipTimes(),
     private val subtitles: Subtitles = Subtitles(),
     private val downloads: Downloads? = null,
+    private val offline: () -> Boolean = { false },
 ) : PlaybackHooks.Resolver, PlaybackHooks.Extras {
 
     private val bg = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -60,7 +61,7 @@ class StreamPlayback(
     /** Entry that plays one particular source first (picked from the list), then the rest in order. */
     fun entryStartingWith(t: Target, list: SourceList, chosen: Source): PlayEntry {
         val order = listOf(chosen) + list.usable.filter { it.key != chosen.key }
-        pinned[t.key] = order
+        pinned[t.key] = order; engine.giveChance(chosen, t)
         return entry(t, list, keepPin = true)
     }
 
@@ -76,12 +77,13 @@ class StreamPlayback(
         val t = targets[entry.key] ?: throw IllegalStateException("This item isn't loaded any more. Open it again.")
         val slot = slotOf(ch.url)
         // Downloaded: play the file on the phone (works offline).
-        if (slot == 0) downloads?.localFile(t.key)?.let { f ->
+        fileFor(t, slot)?.let { f ->
             bg.launch { loadSkips(t) }
-            return PlaybackHooks.Resolved(Channel(name = "Downloaded · " + (downloads.find(t.key)?.label ?: ""), url = android.net.Uri.fromFile(f).toString(),
+            return PlaybackHooks.Resolved(Channel(name = "Downloaded · " + (downloads?.find(t.key)?.label ?: ""), url = android.net.Uri.fromFile(f).toString(),
                 group = t.title.name, logo = t.title.poster), resumeAt(t), subtitles = { findSubtitles(t, f.name) },
                 chapters = { kotlinx.coroutines.withContext(Dispatchers.IO) { FileByteSource(f).use { MediaProbe.probe(it) } }.chapters.map { PlaybackHooks.Mark(it.title, it.startMs, it.endMs) } })
         }
+        if (offline()) throw PlaybackHooks.NoMore(if (downloads?.localFile(t.key) != null) "The downloaded file didn't play." else "You're offline, and this isn't on your phone.")
         if (slot == 0 && pinned[t.key] == null) status("Finding the best version…")
         val list = sourcesFor(t)
         if (list.isEmpty()) throw IllegalStateException(engine.peek(t)?.problem() ?: "No sources found for this.")
@@ -90,7 +92,6 @@ class StreamPlayback(
         status(if (src.instant) "Starting ${src.release.resolutionLabel.ifEmpty { "it" }}…" else "Getting it ready…")
         val link = engine.link(src, t) { status(it) }
         playedSource[entry.key + "#" + slot] = src
-        if (t.title.isSeries) library.rememberRelease(t.title.id, src, Picker.sharpest(engine.peek(t)?.usable.orEmpty(), PickRules(language = settings.language, maxHeight = settings.maxHeight)))
         // Starting comes first: subtitles and chapters are fetched once the picture is on its way.
         return PlaybackHooks.Resolved(
             Channel(name = src.label(), url = link.url, group = t.title.name, logo = t.title.poster, userAgent = link.headers["User-Agent"],
@@ -104,19 +105,25 @@ class StreamPlayback(
         )
     }
 
+    /** The file on the phone, when that's what this place in the list plays: the first, unless another version was picked by hand. */
+    private fun fileFor(t: Target, slot: Int): java.io.File? = if (slot == 0 && (pinned[t.key] == null || offline())) downloads?.localFile(t.key) else null
+
     private fun resumeAt(t: Target): Long {
         val prev = library.progress(t.title.id, t.season, t.ep)
         return if (prev != null && !prev.finished && prev.positionMs > 30_000) prev.positionMs - 3_000 else 0L
     }
 
     private suspend fun findSubtitles(t: Target, release: String): List<PlaybackHooks.Subtitle> {
-        if (!settings.subtitles || Shelf.isLoose(t.title.id)) return emptyList()
+        val saved = downloads?.takeIf { it.localFile(t.key) != null }?.extras?.subtitles(t.key).orEmpty().map { PlaybackHooks.Subtitle(it.url, it.lang, it.label, "On your phone") }
+        if (offline()) return saved
+        if (!settings.subtitles || Shelf.isLoose(t.title.id)) return saved
         val l = withTimeoutOrNull(12_000) { runCatching { subtitles.find(t.title.type, t.title.id, t.season, t.ep, settings.subtitleLangs, release) }.getOrNull() }.orEmpty()
+        if (l.isEmpty()) return saved
         val r = Release.parse(release)
         return l.map { PlaybackHooks.Subtitle(it.url, it.lang, it.label, if (Subtitles.match(r, release, it.release) >= 6) "Made for this version" else "") }
     }
 
-    override suspend fun subtitleText(s: PlaybackHooks.Subtitle) = subtitles.load(Subtitle(s.url, s.lang, s.label))
+    override suspend fun subtitleText(s: PlaybackHooks.Subtitle) = Subtitle(s.url, s.lang, s.label).let { if (s.url.startsWith("file:")) KeptExtras.text(it) else subtitles.load(it) }
 
     override fun failed(entry: PlayEntry, ch: Channel) {
         val t = targets[entry.key] ?: return
@@ -126,13 +133,15 @@ class StreamPlayback(
 
     override fun prepare(entry: PlayEntry) {
         val t = targets[entry.key] ?: return
-        bg.launch { runCatching { engine.prepare(t) }; loadSkips(t) }
+        bg.launch { if (!offline() && downloads?.localFile(t.key) == null) runCatching { engine.prepare(t) }; loadSkips(t) }
     }
 
     private val skipsLoaded = ConcurrentHashMap.newKeySet<String>()
 
     private suspend fun loadSkips(t: Target) {
         if (Shelf.isLoose(t.title.id) || !skipsLoaded.add(t.key)) return
+        downloads?.extras?.skips(t.key)?.let { segments.putIfAbsent(t.key, it) }
+        if (offline()) { skipsLoaded.remove(t.key); return }
         val s = runCatching { skips.get(t.title.id, t.season, t.ep, t.detail.tmdbId, if (t.title.isSeries) t.detail.tvdbId else null) }.getOrNull() 
         if (s == null) { skipsLoaded.remove(t.key); return }
         val had = segments[t.key]
@@ -156,7 +165,21 @@ class StreamPlayback(
 
     override fun progress(entry: PlayEntry, ch: Channel, posMs: Long, durMs: Long) {
         val t = targets[entry.key] ?: return
+        val src = playedSource[entry.key + "#" + slotOf(ch.url)]
+        if (isClip(t, src, durMs)) return
         library.record(t.title, t.season, t.ep, t.episode?.name, posMs, durMs)
+        // It's really being watched: the next episode comes from the same release.
+        if (src != null && t.title.isSeries && posMs > 60_000 && releaseKept.put(t.title.id, src.key) != src.key)
+            library.rememberRelease(t.title.id, src, Picker.sharpest(engine.peek(t)?.usable.orEmpty(), PickRules(language = settings.language, maxHeight = settings.maxHeight)))
+    }
+    private val releaseKept = ConcurrentHashMap<String, String>()
+
+    private fun isClip(t: Target, src: Source?, durMs: Long) = !Shelf.isLoose(t.title.id) && Clip.isOne(durMs, t.detail.runtimeMin, t.season == 0, src?.fileBytes ?: 0)
+    override fun notReal(entry: PlayEntry, ch: Channel, durMs: Long): String? {
+        val t = targets[entry.key] ?: return null; val src = playedSource[entry.key + "#" + slotOf(ch.url)]
+        if (!isClip(t, src, durMs)) return null
+        src?.let { engine.markBad(it, t) }
+        return Clip.say(durMs)
     }
 
     override val autoSkip: Boolean get() = settings.autoSkip
@@ -180,7 +203,7 @@ class StreamPlayback(
     override suspend fun forTv(entry: PlayEntry, tried: Set<Int>): Int? {
         val t = targets[entry.key] ?: return null
         // One picked by hand, or already downloaded, is what was asked for.
-        if (tried.isEmpty() && (pinned[t.key] != null || downloads?.localFile(t.key) != null)) return null
+        if (offline() || tried.isEmpty() && (pinned[t.key] != null || downloads?.localFile(t.key) != null)) return null
         val list = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { sourcesFor(t) } }.getOrNull()?.take(entry.variants.size) ?: return null
         val pick = if (tried.isEmpty()) Picker.forTv(list, settings.language) else Picker.plainerForTv(list, tried.mapNotNull { list.getOrNull(it)?.key }.toSet(), settings.language)
         return pick?.let { p -> list.indexOfFirst { it.key == p.key } }?.takeIf { it > 0 || tried.isNotEmpty() }
@@ -219,7 +242,7 @@ class StreamPlayback(
         return playedSource[entry.key + "#" + slot] ?: (pinned[t.key] ?: engine.peek(t)?.usable)?.getOrNull(slot)
     }
     /** The file on the phone, which takes the first place when there is one. */
-    private fun kept(entry: PlayEntry, ch: Channel) = targets[entry.key]?.takeIf { slotOf(ch.url) == 0 && downloads?.localFile(it.key) != null }?.let { downloads?.find(it.key) }
+    private fun kept(entry: PlayEntry, ch: Channel) = targets[entry.key]?.takeIf { fileFor(it, slotOf(ch.url)) != null }?.let { downloads?.find(it.key) }
 
     override fun versionLabel(entry: PlayEntry, ch: Channel): String? = kept(entry, ch)?.let { "Downloaded  ·  ${it.label}" } ?: known(entry, ch)?.let { "${it.label()}  ·  ${it.availability()}" }
     override fun versionDetail(entry: PlayEntry, ch: Channel): String? = if (kept(entry, ch) != null) null else known(entry, ch)?.title?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()

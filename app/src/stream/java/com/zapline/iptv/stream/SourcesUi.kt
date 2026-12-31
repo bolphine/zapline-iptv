@@ -189,28 +189,26 @@ private fun SourceRow(s: Source, best: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** The download of what the title page's Play button plays. */
 @Composable
-private fun downloadState(vm: StreamViewModel, st: TitleState): Triple<String, Downloads.State, Float>? {
+private fun kept(vm: StreamViewModel, st: TitleState): Pair<String, Kept?>? {
     val d = st.detail ?: return null
     if (d.title.isSeries && st.episode == null) return null
-    val key = Target(d, st.episode).key
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(key) { while (true) { kotlinx.coroutines.delay(1500); tick++ } }
-    @Suppress("UNUSED_EXPRESSION") tick
-    val item = vm.downloads.find(key)
-    val (state, frac) = item?.let { vm.downloads.state(it) } ?: (Downloads.State.NONE to 0f)
-    return Triple(key, state, frac)
+    val key = Target(d, st.episode).key; val all by vm.downloads.items.collectAsState()
+    return key to all.firstOrNull { it.key == key }
 }
 
 @Composable
-internal fun RowScope.DownloadButton(vm: StreamViewModel, st: TitleState) {
-    val (key, state, frac) = downloadState(vm, st) ?: return
-    when (state) {
-        Downloads.State.DONE -> IconAction(Icons.Default.DownloadDone, "Downloaded", lit = true) {}
-        Downloads.State.RUNNING -> IconAction(Icons.Default.Download, "${(frac * 100).toInt()}% · stop", lit = true) { vm.downloads.remove(key) }
-        Downloads.State.FAILED -> IconAction(Icons.Default.Download, "Retry") { vm.download() }
-        else -> IconAction(Icons.Default.Download, "Download") { vm.download() }
+internal fun RowScope.DownloadButton(vm: StreamViewModel, st: TitleState, nav: StreamNav) {
+    val (key, k) = kept(vm, st) ?: return; val live by vm.downloads.live.collectAsState(); var open by remember { mutableStateOf(false) }
+    when (vm.downloads.state(k)) {
+        Downloads.State.DONE -> IconAction(Icons.Default.DownloadDone, "Downloaded", lit = true) { open = true }
+        Downloads.State.RUNNING -> IconAction(Icons.Default.Download, live[key]?.let { "${(it.part * 100).toInt()}%" } ?: "Waiting", lit = true) { open = true }
+        Downloads.State.PAUSED -> IconAction(Icons.Default.Download, "Paused") { open = true }
+        Downloads.State.FAILED -> IconAction(Icons.Default.Download, "Failed") { open = true }
+        else -> IconAction(Icons.Default.Download, "Download") { nav.askNotifications(); vm.download() }
     }
+    if (open && k != null) KeptSheet(vm, nav, k, onPage = false) { open = false }
 }
 
 @Composable
@@ -225,13 +223,13 @@ internal fun RowScope.IconAction(icon: ImageVector, label: String, lit: Boolean 
 
 @Composable
 internal fun DownloadNote(vm: StreamViewModel, st: TitleState) {
-    val (_, state, _) = downloadState(vm, st) ?: return
-    val note by vm.downloadNote.collectAsState()
-    val text = when (state) {
-        Downloads.State.DONE -> "Downloaded: plays offline, from Library → Downloads too."
+    val (_, k) = kept(vm, st) ?: return; val live by vm.downloads.live.collectAsState(); val note by vm.downloadNote.collectAsState()
+    val text = when (vm.downloads.state(k)) {
+        Downloads.State.DONE -> "On your phone. It's under Downloads, and plays without a connection."
         Downloads.State.NONE -> note
+        Downloads.State.FAILED -> k?.failed
+        Downloads.State.RUNNING -> live[k?.key]?.note
         else -> null
     } ?: return
     Text(text, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 3)
 }
-

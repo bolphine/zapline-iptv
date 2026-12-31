@@ -12,8 +12,8 @@ val keyProps = Properties().apply {
 // Versions of the two apps (the release workflows read these lines).
 val iptvVersion = "2.3"
 val iptvVersionCode = 20
-val streamVersion = "2.5"
-val streamVersionCode = 13
+val streamVersion = "2.6"
+val streamVersionCode = 14
 
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() } ?: keyProps.getProperty(name)
 
@@ -86,6 +86,8 @@ android {
         unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.maxHeapSize = "2g"
+            // Tests that are about being offline say so themselves.
+            it.systemProperty("zapline.net", "up")
             it.forkEvery = 1
         }
     }

@@ -59,6 +59,8 @@ class TvCastTest {
     private var refuse = 0
     private val tv = FakeTv(lengthMs = 100_000, cant = { refuse-- > 0 })
     private var dead = ""
+    /** What an addon answers when something is wrong: a few seconds of video. */
+    private var clip = ""
     /** Until then the phone gets rubbish: two seconds of film would be over before the TV is found. */
     @Volatile private var casting = false
     private var oldResolver: PlaybackHooks.Resolver? = null; private var oldExtras: PlaybackHooks.Extras? = null
@@ -82,6 +84,7 @@ class TvCastTest {
         }
         PlaybackHooks.extras = object : PlaybackHooks.Extras {
             private var t = PlaybackHooks.Tracks(subtitles = true)
+            override fun notReal(entry: PlayEntry, ch: Channel, durMs: Long) = if (durMs > 0 && ch.url == clip) Clip.say(5_000) else null
             override fun progress(entry: PlayEntry, ch: Channel, posMs: Long, durMs: Long) { places += Triple(entry.key, posMs, durMs) }
             override suspend fun subtitleText(s: PlaybackHooks.Subtitle) = SubtitleText(listOf(Cue(1_000, 2_000, if (s.url == "f") "Bonjour" else "Hello")))
             override fun tracks(entry: PlayEntry) = t
@@ -146,6 +149,13 @@ class TvCastTest {
 
         // A TV that won't take the changed file gets it as it is, and says so.
         refuse = 1; choose("Audio", "English · Dolby Digital+ mono"); settled("as it is") { sound().size == 3 && TvLink.notice != null && TvLink.variant == 2 }; waitFor("the note") { has("choosing by itself") }
+        sc.close()
+    }
+
+    @Test fun anErrorClipOnTheTvIsFollowedByAnotherVersionNotTheNextEpisode() {
+        clip = "fake:1#0"; val sc = ActivityScenario.launch(PlayerActivity::class.java); waitFor("player page") { has("Play on TV") }
+        sc.onActivity { resolved.clear(); places.clear(); casting = true; host(it).caster!!.connect(Caster.Device("tv:x", "LG webOS TV", null, false, false, Dlna.describe(tv.url))) }
+        settled("another version of the same episode") { TvLink.variant == 1 && TvLink.key == "vod|show:1" }; assertEquals(listOf("fake:1#0", "fake:1#1"), resolved.toList()); assertTrue("$places", places.none { it.first == "vod|show:1" && it.second < 30_000 })
         sc.close()
     }
 

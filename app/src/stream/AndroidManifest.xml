@@ -5,6 +5,9 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- Downloads carry on with the app closed. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
     <application
         android:name="com.zapline.iptv.stream.StreamApp"
         android:banner="@drawable/tv_banner">
@@ -52,5 +55,11 @@
             android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
             android:theme="@style/Theme.Zapline.Player" />
+
+        <service android:name="com.zapline.iptv.stream.DownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <!-- "Play with another app" on a download. -->
+        <provider android:name="com.zapline.iptv.stream.KeptFiles" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/kept_files" />
+        </provider>
     </application>
 </manifest>

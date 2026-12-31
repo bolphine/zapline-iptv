@@ -54,7 +54,8 @@ class Library(private val kv: KeyValueStore) {
                 Watched(titleFrom(o.getJSONObject("t")), o.optInt("s", -1).takeIf { it >= 0 }, o.optInt("e", -1).takeIf { it >= 0 }, o.optString("en").ifEmpty { null },
                     o.optLong("p"), o.optLong("d"), o.optLong("u"))
             } catch (_: Exception) { null }
-        }.toMutableList()
+        // Up to 2.5, an addon's few seconds of "something went wrong" counted as the whole episode.
+        }.filterNot { it.durationMs in 1..60_000 && !Shelf.isLoose(it.title.id) }.toMutableList()
         cache = l
         return l
     }
@@ -78,6 +79,9 @@ class Library(private val kv: KeyValueStore) {
 
     fun progress(id: String, season: Int? = null, episode: Int? = null): Watched? = load().firstOrNull { it.key == key(id, season, episode) }
     fun history(): List<Watched> = load().sortedByDescending { it.updated }
+
+    /** From the start again. */
+    @Synchronized fun rewind(id: String, season: Int?, episode: Int?) { val l = load(); val w = progress(id, season, episode) ?: return; l.remove(w); l.add(w.copy(positionMs = 0)); save(l) }
 
     @Synchronized fun forget(id: String) { val l = load(); l.removeAll { it.title.id == id }; save(l) }
 

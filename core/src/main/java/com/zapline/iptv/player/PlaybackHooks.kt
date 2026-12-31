@@ -49,6 +49,8 @@ object PlaybackHooks {
         /** When to offer the next episode (credits start), or null to wait for the end. */
         fun upNextAt(entry: PlayEntry, durMs: Long): Long? = null
         fun progress(entry: PlayEntry, ch: Channel, posMs: Long, durMs: Long) {}
+        /** Why [ch], [durMs] long, can't be the film (an addon's error clip, a sample), or null when it's fine. The next version is tried instead. */
+        fun notReal(entry: PlayEntry, ch: Channel, durMs: Long): String? = null
         /** Text of one of the subtitles offered for the film. */
         suspend fun subtitleText(s: Subtitle): com.zapline.iptv.stream.SubtitleText? = null
         /** Chapters arrived for [entry] (some name the intro and credits). */

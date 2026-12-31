@@ -87,6 +87,7 @@ A second Android app built from the same code (`stream` flavour): films and seri
 
 - Sources come from Stremio addon links set up with your debrid service (MediaFusion, Torrentio, Comet, AIOStreams…). Pressing Install on an addon's page opens it here. A TorBox key is optional: it's only used when an addon sends plain torrents, to check which are cached and open them.
 - Plays from your own TorBox too, with a TorBox API key: downloads that match a film or show turn up in its sources, any other can be added by hand under Sources (or by magnet link), and Library has a TorBox tab. A box set covers every episode in it.
+- Downloads to the phone, with everything needed to watch without a connection: details, pictures, subtitles, skip times and your place. Without a connection the app opens to just those (or any time, with offline mode). They're kept inside the app, in the Movies folder or on an SD card, as you choose.
 - Playback: subtitles matched to the release with live timing, size and style; clearer voices and night sound; chapters read from the file; skip intro and credits; swaps to a lighter version when the connection can't keep up; each show remembers its audio and subtitles.
 - One Play button: the best instant source for this phone (resolution, HDR/Dolby Vision support, audio, language, file size against your connection), falling back to the next one automatically. All sources are listed in plain words.
 - Catalogue from Cinemeta, skip intro/recap/credits from TheIntroDB and IntroDB, subtitles from OpenSubtitles.

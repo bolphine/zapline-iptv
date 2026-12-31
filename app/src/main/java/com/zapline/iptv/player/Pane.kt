@@ -342,6 +342,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_BUFFERING && wasReady && player?.playWhenReady == true) noteStall()
                 wasReady = state == Player.STATE_READY
+                if ((state == Player.STATE_READY || state == Player.STATE_ENDED) && dropClip()) return
                 if (state == Player.STATE_READY) {
                     checkResumeLanded()
                     error = null
@@ -405,6 +406,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
     /** Best version normally; with data saver on, an HD or standard version before Full HD / 4K. */
     private fun startingVariant(e: PlayEntry): Int {
         if (e.variants.size < 2 || !saverActive) return 0
+        // This library picks for the connection itself, and its first place may be a file on the phone.
+        if (PlaybackHooks.resolver?.handles(e.variants[0].url) == true) return 0
         // Known sizes first: the sharpest working version at 720p or below.
         e.variants.indices.filter { com.zapline.iptv.data.Health[e.variants[it].url]?.let { s -> s.ok && s.height in 1..760 } == true }
             .maxByOrNull { com.zapline.iptv.data.Health[e.variants[it].url]!!.score }?.let { return it }
@@ -416,6 +419,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         val p = player ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         if (hooked) sampleSpeed(p)
+        // Kept as it goes, so the place isn't lost if the phone dies or Android closes the app.
+        if (isVod && p.isPlaying && now - keptAt > 10_000) { keptAt = now; saveProgress(ticking = true) }
         if (!p.playWhenReady || error != null || p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED) {
             stallSince = 0; frozenSince = 0; return
         }
@@ -438,6 +443,8 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
             }
         }
     }
+
+    private var keptAt = 0L
 
     /** Reload the stream; after repeated stalls move to another version; after that, stop and say so. */
     private fun reconnect() {
@@ -761,6 +768,17 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     // ---------------------------------------------------------------- errors
 
+    /** What came is a few seconds of "something went wrong", not the film: try the next version, from where it was, and count nothing as watched. */
+    private fun dropClip(): Boolean {
+        val p = player ?: return false; val e = entry ?: return false; val ch = channel ?: return false
+        if (!hooked || !isVod || p.duration <= 0) return false
+        val why = PlaybackHooks.extras?.notReal(e, ch, p.duration) ?: return false
+        p.stop(); buffering = false
+        if (variantIndex + 1 < e.variants.size) { lastFail = why; playVariant(variantIndex + 1); status = "$why Trying another…" }
+        else { status = null; error = "$why\nTried every version." }
+        return true
+    }
+
     private fun handleError(e: PlaybackException) {
         val p = player ?: return
         val n = entry?.variants?.size ?: 0
@@ -877,7 +895,7 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
 
     // ---------------------------------------------------------------- progress
 
-    fun saveProgress(finished: Boolean = false) {
+    fun saveProgress(finished: Boolean = false, ticking: Boolean = false) {
         val p = player ?: return
         if (!isVod) return
         val url = channel?.url ?: return
@@ -885,7 +903,12 @@ class Pane(private val ctx: Context, private val prefs: Prefs, val slot: Int) {
         if (dur <= 0) return
         val e = entry
         val ex = PlaybackHooks.extras
-        if (hooked && e != null && ex != null) { try { ex.progress(e, channel!!, if (finished) dur else p.currentPosition, dur) } catch (_: Exception) {}; return }
+        if (hooked && e != null && ex != null) {
+            val ch = channel!!; val at = if (finished) dur else p.currentPosition
+            // Writing it out takes a moment: while the film runs, not on the thread that draws.
+            if (ticking) scope.launch(Dispatchers.IO) { try { ex.progress(e, ch, at, dur) } catch (_: Exception) {} } else try { ex.progress(e, ch, at, dur) } catch (_: Exception) {}
+            return
+        }
         try { prefs.saveResume(url, if (finished) dur else p.currentPosition, dur) } catch (_: Exception) {}
     }
 
